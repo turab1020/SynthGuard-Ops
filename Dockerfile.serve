@@ -16,7 +16,7 @@ COPY requirements.lock .
 RUN XGB=$(grep -E '^xgboost==' requirements.lock | cut -d= -f3) \
     && grep -vE '^(xgboost|torch|nvidia-.*)==' requirements.lock > /tmp/constraints.txt \
     && pip install -c /tmp/constraints.txt \
-        fastapi uvicorn pandas numpy scipy scikit-learn joblib prometheus-client pandera pyyaml \
+        fastapi uvicorn python-multipart pandas numpy scipy scikit-learn joblib prometheus-client pandera pyyaml \
         "xgboost-cpu==${XGB}"
 
 COPY pyproject.toml .

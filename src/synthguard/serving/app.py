@@ -11,6 +11,7 @@ Environment:
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import time
@@ -22,7 +23,7 @@ from typing import Literal
 
 import joblib
 import pandas as pd
-from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -34,6 +35,16 @@ from prometheus_client import (
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from synthguard.data.schema import CATEGORIES, MISSING_CLEAN, RANGES
+from synthguard.serving.custom_synth import (
+    MAX_COLS,
+    MAX_ROWS,
+    MIN_ROWS,
+    compute_quick_audit,
+    generate_synthetic_copula,
+    generate_synthetic_tvae,
+    infer_and_validate_csv,
+    sdv_available,
+)
 from synthguard.serving.explain import FEATURES, explain
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -128,6 +139,12 @@ DRIFT_CHECKED = Gauge(
     "Unix time of the latest drift check",
     registry=REGISTRY,
 )
+CUSTOM_SYNTH = Counter(
+    "synthguard_custom_synth_requests_total",
+    "Custom CSV synthesis requests",
+    ["engine", "status"],
+    registry=REGISTRY,
+)
 RECENT = deque(maxlen=int(os.environ.get("SYNTHGUARD_REQUEST_BUFFER", "5000")))
 
 
@@ -207,6 +224,72 @@ def generate(n: int = Query(10, ge=1, le=1000)):
     return {"generator": meta.get("generator", {}), "rows": rows.to_dict(orient="records")}
 
 
+@app.get("/capabilities")
+def capabilities():
+    engines = ["copula", *(["tvae"] if sdv_available() else [])]
+    return {
+        "engines": engines,
+        "default_engine": "copula",
+        "tvae_available": "tvae" in engines,
+        "min_rows": MIN_ROWS,
+        "max_rows": MAX_ROWS,
+        "max_columns": MAX_COLS,
+    }
+
+
+@app.post("/synthesize")
+async def synthesize(
+    file: UploadFile = File(...),  # noqa: B008
+    n_rows: int = Form(500),
+    engine: str = Form("copula"),
+):
+    eng = engine.strip().lower()
+    if eng not in {"copula", "tvae"}:
+        CUSTOM_SYNTH.labels(eng or "unknown", "error").inc()
+        raise HTTPException(400, f"Unknown engine '{engine}'. Expected 'copula' or 'tvae'.")
+    if not (1 <= n_rows <= MAX_ROWS):
+        CUSTOM_SYNTH.labels(eng, "error").inc()
+        raise HTTPException(422, f"n_rows must be between 1 and {MAX_ROWS}.")
+
+    raw = await file.read()
+    if not raw or not raw.strip():
+        CUSTOM_SYNTH.labels(eng, "error").inc()
+        raise HTTPException(400, "Uploaded CSV file is empty.")
+    if len(raw) > 10 * 1024 * 1024:
+        CUSTOM_SYNTH.labels(eng, "error").inc()
+        raise HTTPException(422, "Uploaded CSV exceeds the 10 MB limit.")
+
+    try:
+        df = pd.read_csv(io.BytesIO(raw))
+    except Exception as exc:
+        CUSTOM_SYNTH.labels(eng, "error").inc()
+        raise HTTPException(400, f"Could not parse CSV file: {exc}") from exc
+
+    try:
+        schema_summary = infer_and_validate_csv(df)
+        if eng == "tvae":
+            synth_df = generate_synthetic_tvae(df, n_rows=n_rows)
+        else:
+            synth_df = generate_synthetic_copula(df, n_rows=n_rows)
+        audit = compute_quick_audit(df, synth_df)
+    except RuntimeError as exc:
+        CUSTOM_SYNTH.labels(eng, "error").inc()
+        raise HTTPException(400, str(exc)) from exc
+    except ValueError as exc:
+        CUSTOM_SYNTH.labels(eng, "error").inc()
+        raise HTTPException(422, str(exc)) from exc
+
+    CUSTOM_SYNTH.labels(eng, "ok").inc()
+    return {
+        "engine_used": eng,
+        "rows_generated": len(synth_df),
+        "schema_summary": schema_summary,
+        "audit": audit,
+        "preview": json.loads(synth_df.head(10).to_json(orient="records")),
+        "csv_content": synth_df.to_csv(index=False),
+    }
+
+
 @app.get("/monitoring/requests")
 def recent_requests(limit: int = Query(1000, ge=1, le=5000)):
     """Most recent predictions (inputs + output), newest last, for the drift job."""
@@ -238,14 +321,17 @@ _ROUTES = {
     "/health",
     "/predict",
     "/generate",
+    "/capabilities",
+    "/synthesize",
     "/metrics",
     "/docs",
     "/openapi.json",
     "/monitoring/requests",
     "/monitoring/drift",
 }
-for _route in ("/health", "/predict", "/generate", "/metrics"):
+for _route in ("/health", "/predict", "/generate", "/capabilities", "/synthesize", "/metrics"):
     ERRORS.labels(_route)  # export 0 from the start, so dashboards show 0% instead of "no data"
+CUSTOM_SYNTH.labels("copula", "ok")
 
 
 @lru_cache(maxsize=1)
