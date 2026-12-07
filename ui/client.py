@@ -15,6 +15,7 @@ import requests
 DEFAULT_API = "https://synthguard-ops.onrender.com"
 WAKE_TIMEOUT = 180  # seconds; a sleeping free Render instance takes about a minute to start
 TIMEOUT = 30
+SYNTH_TIMEOUT = 180
 
 
 def api_url() -> str:
@@ -84,16 +85,27 @@ class Api:
         r.raise_for_status()
         return r.json()
 
-    def wake(self, timeout: float = WAKE_TIMEOUT, pause: float = 5.0) -> dict:
-        """GET /health until it answers (a sleeping Render instance needs time to start)."""
+    def _with_wake_retry(self, fn, timeout: float = WAKE_TIMEOUT, pause: float = 5.0):
+        """Retry transient network or 502/503 cold-start errors while a Render instance wakes."""
         deadline = time.monotonic() + timeout
         while True:
             try:
-                return self._get("/health", timeout=min(60, timeout))
+                return fn()
+            except requests.HTTPError as exc:
+                code = exc.response.status_code if exc.response is not None else 500
+                if code < 500 or time.monotonic() + pause > deadline:
+                    raise
+                time.sleep(pause)
             except requests.RequestException:
                 if time.monotonic() + pause > deadline:
                     raise
                 time.sleep(pause)
+
+    def wake(self, timeout: float = WAKE_TIMEOUT, pause: float = 5.0) -> dict:
+        """GET /health until it answers (a sleeping Render instance needs time to start)."""
+        return self._with_wake_retry(
+            lambda: self._get("/health", timeout=min(60, timeout)), timeout=timeout, pause=pause
+        )
 
     def info(self) -> dict:
         return self._get("/")
@@ -111,6 +123,39 @@ class Api:
 
     def generate(self, n: int = 10) -> dict:
         return self._get("/generate", timeout=120, n=n)
+
+    def get_capabilities(self, timeout: float = WAKE_TIMEOUT, pause: float = 5.0) -> dict:
+        """GET /capabilities with cold-start retry handling."""
+        return self._with_wake_retry(
+            lambda: self._get("/capabilities", timeout=min(60, timeout)),
+            timeout=timeout,
+            pause=pause,
+        )
+
+    def synthesize_csv(
+        self,
+        file_bytes: bytes,
+        filename: str = "dataset.csv",
+        n_rows: int = 500,
+        engine: str = "copula",
+        timeout: float = WAKE_TIMEOUT,
+        pause: float = 5.0,
+    ) -> dict:
+        """POST /synthesize with multipart CSV upload and cold-start retry handling."""
+
+        def _post() -> dict:
+            r = self.http.post(
+                f"{self.base}/synthesize",
+                files={"file": (filename, file_bytes, "text/csv")},
+                data={"n_rows": str(int(n_rows)), "engine": engine},
+                timeout=max(SYNTH_TIMEOUT, min(SYNTH_TIMEOUT, timeout)),
+            )
+            if r.status_code in (400, 422):
+                raise ValueError(_validation_message(r.json()))
+            r.raise_for_status()
+            return r.json()
+
+        return self._with_wake_retry(_post, timeout=timeout, pause=pause)
 
 
 def _validation_message(body: dict) -> str:
