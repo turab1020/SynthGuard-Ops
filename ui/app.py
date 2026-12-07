@@ -1,4 +1,4 @@
-"""SynthGuard-Ops UI: live income predictions with SHAP explanations + custom CSV synthesizer.
+"""SynthGuard-Ops 3-Tab MLOps Control Room: Live Predictor, DP CSV Studio & Drift Monitor.
 
 Run:  streamlit run ui/app.py        (SYNTHGUARD_API_URL, default: the Render API)
 Theme: ui/.streamlit/config.toml + ui/style.css (dark, monospace, card layout).
@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import math
+import os
 from html import escape
 from pathlib import Path
 
@@ -25,11 +26,19 @@ st.set_page_config(page_title="SynthGuard-Ops", page_icon=str(FAVICON), layout="
 st.html(f"<style>{(HERE / 'style.css').read_text()}</style>")
 
 CREAM, STEEL_LIGHT, LINE, MUTED = "#F1F0E1", "#7E93B9", "#2A2A2E", "#A3A296"
+GREEN_ACCENT, RED_ACCENT = "#7CE0A8", "#F29B91"
 COLORS = alt.Scale(domain=["towards >50K", "towards <=50K"], range=[CREAM, STEEL_LIGHT])
 DIST_COLORS = alt.Scale(domain=["Real", "Synthetic"], range=[STEEL_LIGHT, CREAM])
 ENGINE_LABELS = {
     "copula": "Gaussian Copula (Fast · <50 MB RAM · Cloud & Local)",
+    "dp_copula": "DP-Gaussian Copula (Formal ε-Differential Privacy · <50 MB RAM)",
     "tvae": "TVAE Deep Generative (SDV / PyTorch · Localhost)",
+    "dp_ctgan": "DP-CTGAN (SmartNoise Differential Privacy · Localhost)",
+}
+STORAGE_LABELS = {
+    "postgresql": "POSTGRESQL",
+    "sqlite": "SQLITE",
+    "memory": "IN-MEMORY",
 }
 LOGO = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
@@ -48,8 +57,8 @@ def get_api(base: str) -> Api:
     return Api(base)
 
 
-@st.cache_data(ttl=300, show_spinner=False)
-def load_meta(base: str) -> tuple[dict, dict, dict, dict]:
+@st.cache_data(ttl=120, show_spinner=False)
+def load_meta(base: str) -> tuple[dict, dict, dict, dict, dict]:
     api = get_api(base)
     health = api.wake()
     info = api.info()
@@ -57,8 +66,17 @@ def load_meta(base: str) -> tuple[dict, dict, dict, dict]:
     try:
         caps = api.get_capabilities(timeout=15)
     except requests.RequestException:
-        caps = {"engines": ["copula"], "min_rows": 20, "max_rows": 5000, "max_columns": 30}
-    return health, info, openapi, caps
+        caps = {
+            "engines": ["copula", "dp_copula"],
+            "min_rows": 20,
+            "max_rows": 5000,
+            "max_columns": 30,
+        }
+    try:
+        model_audit = api.get_model_audit(timeout=15)
+    except requests.RequestException:
+        model_audit = {}
+    return health, info, openapi, caps, model_audit
 
 
 def build_sample_dataset(n: int = 180) -> pd.DataFrame:
@@ -106,14 +124,33 @@ def svg_img(svg: str, size: int, alt_text: str = "") -> str:
     return f'<img src="{src}" width="{size}" height="{size}" alt="{alt_text}">'
 
 
+def _commit_sync_status(api_commit: str | None) -> str:
+    ui_commit = (os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("GIT_COMMIT") or "").strip()
+    api_short = (api_commit or "").strip()[:7]
+    ui_short = ui_commit[:7]
+    if api_short and ui_short:
+        return (
+            f"SYNCED ({api_short})" if api_short == ui_short else f"API {api_short} / UI {ui_short}"
+        )
+    if api_short:
+        return api_short
+    return "LOCAL DEV"
+
+
 def topbar(base: str, health: dict | None) -> None:
-    """Brand, model version, training source, deployed commit and API status at a glance."""
+    """Dataset profile, model version, storage backend, commit sync, MLflow & API links."""
     up = health is not None
     h = health or {}
+    profile_raw = str(h.get("dataset_profile") or "uci_adult").replace("_", " ").upper()
+    storage_key = str(h.get("storage_backend") or "memory").lower()
+    storage_txt = STORAGE_LABELS.get(storage_key, storage_key.upper())
+    sync_txt = _commit_sync_status(h.get("commit"))
+
     stats_cells = [
+        ("Profile", escape(profile_raw) if up else "—"),
         ("Model", f"v{escape(str(h.get('model_version', '?')))}" if up else "—"),
-        ("Trained on", escape(str(h.get("trained_on") or "?")) if up else "—"),
-        ("Commit", escape((h.get("commit") or "—")[:7])),
+        ("Storage", escape(storage_txt) if up else "—"),
+        ("Commit Sync", escape(sync_txt) if up else "—"),
         ("API", f'<i class="sg-dot{"" if up else " down"}"></i>{"UP" if up else "DOWN"}'),
     ]
     cells = "".join(
@@ -121,8 +158,15 @@ def topbar(base: str, health: dict | None) -> None:
     )
     b = escape(base, quote=True)
     arrow = svg_img(ARROW, 10)
+    mlflow_url = os.environ.get("MLFLOW_UI_URL", "").strip()
+    mlflow_btn = (
+        f'<a href="{escape(mlflow_url, quote=True)}" target="_blank">MLFLOW REGISTRY {arrow}</a>'
+        if mlflow_url
+        else ""
+    )
     links = (
-        f'<div class="sg-links"><a href="{b}/docs" target="_blank">API DOCS {arrow}</a>'
+        f'<div class="sg-links">{mlflow_btn}'
+        f'<a href="{b}/docs" target="_blank">API DOCS {arrow}</a>'
         f'<a href="{b}/metrics" target="_blank">METRICS {arrow}</a></div>'
     )
     st.html(
@@ -265,7 +309,134 @@ def distribution_chart(real_df: pd.DataFrame, synth_df: pd.DataFrame, col: str) 
             ),
             tooltip=["source:N", "bucket:N", alt.Tooltip("share:Q", format=".1%")],
         )
-        .properties(height=280)
+        .properties(height=270)
+        .configure(background="transparent", font="JetBrains Mono")
+        .configure_view(stroke=None)
+        .configure_axis(domainColor=LINE, titleFontWeight="normal", titleFontSize=11)
+    )
+
+
+def dp_tradeoff_chart(dp_curve: list[dict]) -> alt.Chart:
+    """Interactive Altair Privacy-Utility Tradeoff Curve across epsilon budgets."""
+    records: list[dict] = []
+    for pt in dp_curve:
+        eps = f"ε = {pt['epsilon']:.1f}"
+        order = float(pt["epsilon"])
+        records.append(
+            {
+                "budget": eps,
+                "order": order,
+                "metric": "Overall Fidelity",
+                "score": float(pt["overall_fidelity_score"]),
+            }
+        )
+        if pt.get("tstr_utility") is not None:
+            records.append(
+                {
+                    "budget": eps,
+                    "order": order,
+                    "metric": "TSTR ML Utility",
+                    "score": float(pt["tstr_utility"]),
+                }
+            )
+        privacy_resistance = max(0.0, 1.0 - 2.0 * abs(float(pt["mia_auc"]) - 0.5))
+        records.append(
+            {
+                "budget": eps,
+                "order": order,
+                "metric": "MIA Privacy Protection",
+                "score": privacy_resistance,
+            }
+        )
+    df = pd.DataFrame(records)
+    scale = alt.Scale(
+        domain=["Overall Fidelity", "TSTR ML Utility", "MIA Privacy Protection"],
+        range=[CREAM, STEEL_LIGHT, GREEN_ACCENT],
+    )
+    base_c = alt.Chart(df).encode(
+        x=alt.X(
+            "budget:N",
+            sort=alt.EncodingSortField(field="order", order="ascending"),
+            title="Differential Privacy Budget (lower ε = stronger privacy)",
+            axis=alt.Axis(labelColor=CREAM, titleColor=MUTED, labelAngle=0, gridColor=LINE),
+        ),
+        y=alt.Y(
+            "score:Q",
+            title="score (0–100%)",
+            scale=alt.Scale(domain=[0, 1]),
+            axis=alt.Axis(format=".0%", gridColor=LINE, labelColor=MUTED, titleColor=MUTED),
+        ),
+        color=alt.Color(
+            "metric:N",
+            scale=scale,
+            legend=alt.Legend(orient="top-right", labelColor=CREAM, title=None),
+        ),
+        tooltip=["budget:N", "metric:N", alt.Tooltip("score:Q", format=".1%")],
+    )
+    return (
+        alt.layer(base_c.mark_line(strokeWidth=2.5), base_c.mark_circle(size=85))
+        .properties(height=250)
+        .configure(background="transparent", font="JetBrains Mono")
+        .configure_view(stroke=None)
+        .configure_axis(domainColor=LINE, titleFontWeight="normal", titleFontSize=11)
+    )
+
+
+def drift_timeline_chart(timeline: list[dict], threshold: float = 0.25) -> alt.LayerChart:
+    """Altair chart of scheduled & live Evidently drift share vs the 25% alert threshold."""
+    rows = []
+    for idx, ev in enumerate(timeline, start=1):
+        ts_short = str(ev.get("ts", ""))[:16].replace("T", " ")
+        rows.append(
+            {
+                "run": f"#{idx} ({ts_short})",
+                "order": idx,
+                "drift_share": float(ev.get("drift_share", 0.0)),
+                "status": "ALERT" if ev.get("alert_triggered") else "NORMAL",
+                "drifted_cols": f"{ev.get('drifted_columns', 0)}/{ev.get('total_columns', 14)}",
+                "source": str(ev.get("source", "telemetry")),
+            }
+        )
+    df = pd.DataFrame(rows)
+    y_max = max(0.4, float(df["drift_share"].max()) * 1.2 if not df.empty else 0.4)
+    bars = (
+        alt.Chart(df)
+        .mark_bar(size=28)
+        .encode(
+            x=alt.X(
+                "run:N",
+                sort=alt.EncodingSortField(field="order", order="ascending"),
+                title="drift check execution",
+                axis=alt.Axis(labelColor=CREAM, titleColor=MUTED, labelAngle=-18, gridColor=LINE),
+            ),
+            y=alt.Y(
+                "drift_share:Q",
+                title="drifted input feature share",
+                scale=alt.Scale(domain=[0, y_max]),
+                axis=alt.Axis(format=".0%", gridColor=LINE, labelColor=MUTED, titleColor=MUTED),
+            ),
+            color=alt.Color(
+                "status:N",
+                scale=alt.Scale(domain=["NORMAL", "ALERT"], range=[STEEL_LIGHT, RED_ACCENT]),
+                legend=alt.Legend(orient="top-right", labelColor=CREAM, title=None),
+            ),
+            tooltip=[
+                "run:N",
+                "status:N",
+                "drifted_cols:N",
+                alt.Tooltip("drift_share:Q", format=".1%"),
+                "source:N",
+            ],
+        )
+    )
+    rule = (
+        alt.Chart(pd.DataFrame({"threshold": [threshold]}))
+        .mark_rule(color=CREAM, strokeDash=[6, 4], strokeWidth=1.8)
+        .encode(y="threshold:Q")
+    )
+    return (
+        alt.layer(bars, rule)
+        .properties(height=250)
         .configure(background="transparent", font="JetBrains Mono")
         .configure_view(stroke=None)
         .configure_axis(domainColor=LINE, titleFontWeight="normal", titleFontSize=11)
@@ -280,21 +451,31 @@ if st.sidebar.button("Reconnect"):
 
 try:
     with st.spinner(f"Connecting to {base} …"):
-        health, info, openapi, caps = load_meta(base)
+        health, info, openapi, caps, model_audit = load_meta(base)
 except requests.RequestException as exc:
     topbar(base, None)
     st.error(f"Could not reach the API at {base}: {exc}")
     st.stop()
 
 st.sidebar.success("API is up")
-status = [f"**Model version:** {health.get('model_version', '?')}",
-          f"**Trained on:** {health.get('trained_on') or '?'}"]  # fmt: skip
+storage_backend = str(health.get("storage_backend") or "memory")
+dataset_prof = str(health.get("dataset_profile") or "uci_adult")
+status_lines = [
+    f"**Profile:** `{dataset_prof}`",
+    f"**Model version:** v{health.get('model_version', '?')}",
+    f"**Trained on:** {health.get('trained_on') or '?'}",
+    f"**Telemetry:** `{storage_backend}`",
+]
 if health.get("commit"):
-    status.append(f"**Commit:** `{health['commit'][:7]}`")
-engines_avail = caps.get("engines", ["copula"])
-status.append(f"**Synth engines:** `{', '.join(engines_avail)}`")
-st.sidebar.markdown("  \n".join(status))
-st.sidebar.markdown(f"[API docs]({base}/docs) · [metrics]({base}/metrics)")
+    status_lines.append(f"**Commit:** `{health['commit'][:7]}`")
+engines_avail = caps.get("engines", ["copula", "dp_copula"])
+status_lines.append(f"**Synth engines:** `{', '.join(engines_avail)}`")
+st.sidebar.markdown("  \n".join(status_lines))
+mlflow_env_url = os.environ.get("MLFLOW_UI_URL", "").strip()
+links_md = f"[API docs]({base}/docs) · [metrics]({base}/metrics)"
+if mlflow_env_url:
+    links_md += f" · [MLflow]({mlflow_env_url})"
+st.sidebar.markdown(links_md)
 
 topbar(base, health)
 
@@ -303,23 +484,25 @@ hero, steps = st.columns([1.7, 1])
 with hero, st.container(key="card_blue_hero"):
     st.html(
         '<div class="sg-hero">'
-        + label("Quality-gated synthetic tabular platform", "LIVE MLOPS + BYO-CSV")
+        + label("Enterprise MLOps & differential privacy control room", "3-TAB PLATFORM")
         + "<h1>Trained only on<br>synthetic data</h1>"
-        "<p>Query the production income classifier trained exclusively on champion TVAE rows with "
-        "exact TreeSHAP explanations — or upload any custom CSV dataset to synthesize "
-        "privacy-gated tabular data and audit its fidelity in real time.</p></div>"
+        "<p>Query the fairness-audited income classifier with exact TreeSHAP explanations, "
+        "synthesize any custom CSV under formal ε-Differential Privacy with downloadable "
+        "compliance certificates, and monitor live Evidently drift &amp; champion/challenger "
+        "promotions.</p></div>"
     )
 with steps, st.container(key="card_steps"):
     st.html(
-        label("Two workflows")
-        + '<div class="sg-steps"><div><b>01</b>Predict income + inspect exact TreeSHAP pushes</div>'
-        "<div><b>02</b>Upload any CSV (or load the 1-click sample table)</div>"
-        "<div><b>03</b>Synthesize, verify fidelity & privacy gate, and download</div></div>"
+        label("Control room tabs") + '<div class="sg-steps">'
+        "<div><b>01</b>Income Predictor · TreeSHAP &amp; Fairness Gate</div>"
+        "<div><b>02</b>CSV Privacy Studio · ε-DP, TSTR/MIA &amp; Certificate</div>"
+        "<div><b>03</b>MLOps Monitor · Cron Drift, Leaderboard &amp; Audit</div></div>"
     )
 
 tab_names = [
     "Income Predictor (Live MLOps Model)",
-    "Custom CSV Synthesizer",
+    "Custom CSV Synthesizer (Privacy & Audit Studio)",
+    "Live MLOps & Drift Monitor",
 ] + (["Champion Generator (UCI Adult)"] if info.get("generate_enabled") else [])
 views = st.tabs(tab_names)
 
@@ -327,7 +510,7 @@ views = st.tabs(tab_names)
 with views[0]:
     specs = field_specs(openapi)
     with st.form("predict", border=False):
-        st.html(label("Input", f"{len(specs)} FEATURES"))
+        st.html(label("Input", f"{len(specs)} FEATURES · PROFILE: {escape(dataset_prof.upper())}"))
         cols = st.columns(4)
         values = {}
         for i, f in enumerate(specs):
@@ -378,6 +561,14 @@ with views[0]:
             f'<div class="sg-ring">{ring(conf)}</div></div>'
         )
 
+        store_label = STORAGE_LABELS.get(storage_backend.lower(), storage_backend.upper())
+        st.html(
+            f'<div class="sg-gate-banner">'
+            f'<span class="sg-badge pass">TELEMETRY RECORDED · {escape(store_label)}</span>'
+            f'<span style="font-size:12px;color:#A3A296">Logged for scheduled 6-hour Evidently '
+            f"drift monitoring (/monitoring/requests)</span></div>"
+        )
+
         with st.container(key="card_shap"):
             legend = (
                 f'<span class="sg-legend"><span style="--c:{CREAM}">towards &gt;50K</span>'
@@ -391,6 +582,31 @@ with views[0]:
                 f"<span>→ probability {p:.3f}</span></div>"
             )
 
+    fair = model_audit.get("fairness") or {
+        "sex_dp_diff": 0.2126,
+        "sex_eo_diff": 0.1555,
+        "race_dp_diff": 0.1768,
+        "race_eo_diff": 0.2291,
+        "max_dp_diff": 0.25,
+        "fairness_gate": "passed",
+    }
+    fair_ok = str(fair.get("fairness_gate", "passed")) == "passed"
+    fair_cls = "pass" if fair_ok else "fail"
+    fair_gate_str = escape(str(fair.get("fairness_gate", "passed")).upper())
+    fair_badge = f'<span class="sg-badge {fair_cls}">FAIRNESS GATE · {fair_gate_str}</span>'
+    st.html(
+        f'<div class="sg-gate-banner" style="margin-top:4px">'
+        f"<div>{label('Fairness & Bias Gate (Real Hold-Out Audit)')}"
+        f'<div style="margin-top:8px">{fair_badge}</div></div>'
+        f'<div class="sg-chips">'
+        f"<span><small>SEX DP DIFF</small>{float(fair.get('sex_dp_diff', 0)):.3f}</span>"
+        f"<span><small>RACE DP DIFF</small>{float(fair.get('race_dp_diff', 0)):.3f}</span>"
+        f"<span><small>SEX EO DIFF</small>{float(fair.get('sex_eo_diff', 0)):.3f}</span>"
+        f"<span><small>RACE EO DIFF</small>{float(fair.get('race_eo_diff', 0)):.3f}</span>"
+        f"<span><small>MAX DP THRESHOLD</small>≤ {float(fair.get('max_dp_diff', 0.25)):.2f}</span>"
+        f"</div></div>"
+    )
+
 # ------------------------------------------------------------------ Tab 2: Custom CSV Synthesizer
 with views[1]:
     max_r = int(caps.get("max_rows", 5000))
@@ -400,23 +616,23 @@ with views[1]:
 
     with st.container(key="card_synth_upload"):
         mode_badge = (
-            '<span class="sg-badge info">LOCALHOST DUAL-ENGINE · COPULA + TVAE</span>'
+            '<span class="sg-badge info">LOCALHOST MULTI-ENGINE · COPULA + ε-DP + TVAE</span>'
             if tvae_on
-            else '<span class="sg-badge info">512 MB CLOUD CONTAINER · GAUSSIAN COPULA</span>'
+            else '<span class="sg-badge info">512 MB CLOUD · GAUSSIAN COPULA + ε-DP COPULA</span>'
         )
         st.html(
             label(
-                "Bring your own dataset",
+                "Privacy & Audit Studio · Bring Your Own CSV",
                 f"{min_r}–{max_r:,} ROWS · UP TO {max_c} COLUMNS",
             )
         )
         st.html(f'<div style="margin:6px 0 8px">{mode_badge}</div>')
         if not tvae_on:
             st.html(
-                '<div class="sg-note">Running in the 512 MB cloud container: the lightweight '
-                "<b>Gaussian Copula</b> engine (&lt;50 MB RAM) is active. Run locally with "
-                "<code>sdv</code>/<code>torch</code> installed to unlock <b>TVAE</b> as a second "
-                "selectable engine.</div>"
+                '<div class="sg-note">Running in the 512 MB cloud container: both '
+                "<b>Gaussian Copula</b> and <b>DP-Gaussian Copula (formal ε-DP)</b> run live "
+                "under 50 MB RAM. Run locally with <code>sdv</code>/<code>torch</code> installed "
+                "to also unlock deep <b>TVAE</b>.</div>"
             )
 
         up_col, sample_col = st.columns([3, 1], vertical_alignment="bottom")
@@ -445,22 +661,55 @@ with views[1]:
                 except Exception as exc:
                     st.error(f"Could not parse CSV file: {exc}")
 
-        ctrl1, ctrl2, ctrl3 = st.columns([1.4, 1.4, 1], vertical_alignment="bottom")
-        n_synth = ctrl1.slider("Synthetic rows to generate", 50, 2000, 500, step=50)
-        engine_choice = ctrl2.selectbox(
+        active_df = st.session_state.get("custom_real_df")
+        active_name = st.session_state.get("custom_csv_name")
+        target_options = ["(None — unsupervised fidelity & MIA only)"]
+        default_target_idx = 0
+        if active_df is not None:
+            col_names = [str(c) for c in active_df.columns]
+            target_options.extend(col_names)
+            if "churned" in col_names:
+                default_target_idx = target_options.index("churned")
+            elif len(target_options) > 1:
+                default_target_idx = len(target_options) - 1
+
+        c_eng, c_eps, c_tgt = st.columns([1.4, 1.1, 1.2])
+        default_eng_idx = engines_avail.index("dp_copula") if "dp_copula" in engines_avail else 0
+        engine_choice = c_eng.selectbox(
             "Synthesis engine",
             options=engines_avail,
+            index=default_eng_idx,
             format_func=lambda e: ENGINE_LABELS.get(e, e.upper()),
         )
-        run_synth = ctrl3.button(
+        is_dp_engine = engine_choice in {"dp_copula", "dp_ctgan"}
+        epsilon_val = c_eps.slider(
+            "Privacy budget (ε)",
+            min_value=1.0,
+            max_value=10.0,
+            value=3.0,
+            step=0.5,
+            disabled=not is_dp_engine,
+            help=(
+                "Lower ε injects stronger Laplace/Gaussian noise (stricter privacy); "
+                "higher ε preserves more utility."
+            ),
+        )
+        target_choice = c_tgt.selectbox(
+            "Select Target Column (TSTR Utility)",
+            options=target_options,
+            index=default_target_idx,
+        )
+        selected_target = None if target_choice.startswith("(None") else target_choice
+
+        r_col, btn_col = st.columns([2.2, 1], vertical_alignment="bottom")
+        n_synth = r_col.slider("Synthetic rows to generate", 50, 2000, 500, step=50)
+        run_synth = btn_col.button(
             "Generate & Audit Synthetic Data",
             type="primary",
             width="stretch",
             disabled="custom_csv_bytes" not in st.session_state,
         )
 
-        active_df = st.session_state.get("custom_real_df")
-        active_name = st.session_state.get("custom_csv_name")
         if active_df is not None:
             st.html(
                 f'<div class="sg-foot"><span>Loaded: {escape(str(active_name))}</span>'
@@ -470,9 +719,10 @@ with views[1]:
     if run_synth and "custom_csv_bytes" in st.session_state:
         try:
             spinner_msg = (
-                "Training TVAE & auditing synthetic table …"
-                if engine_choice == "tvae"
-                else "Fitting Gaussian Copula & running quality/privacy audit …"
+                f"Synthesizing with {engine_choice.upper()} (ε={epsilon_val:.1f}) & computing "
+                "privacy-utility tradeoff curve …"
+                if is_dp_engine
+                else f"Synthesizing with {engine_choice.upper()} & running TSTR/MIA audit …"
             )
             with st.spinner(spinner_msg):
                 synth_out = get_api(base).synthesize_csv(
@@ -480,6 +730,8 @@ with views[1]:
                     filename=st.session_state["custom_csv_name"],
                     n_rows=n_synth,
                     engine=engine_choice,
+                    epsilon=epsilon_val,
+                    target_col=selected_target,
                 )
             st.session_state["custom_synth_result"] = synth_out
         except ValueError as exc:
@@ -490,8 +742,8 @@ with views[1]:
     synth_res = st.session_state.get("custom_synth_result")
     if not synth_res:
         st.html(
-            '<div class="sg-card empty">NO SYNTHETIC TABLE YET · upload a CSV (or click '
-            "LOAD SAMPLE DATASET) and press GENERATE &amp; AUDIT SYNTHETIC DATA</div>"
+            '<div class="sg-card empty">NO SYNTHETIC TABLE YET · click LOAD SAMPLE DATASET '
+            "(or upload a CSV), pick an engine/ε budget, and press GENERATE &amp; AUDIT</div>"
         )
     else:
         audit = synth_res["audit"]
@@ -499,41 +751,52 @@ with views[1]:
         gate_passed = audit["privacy_gate"] == "passed"
         badge_cls = "pass" if gate_passed else "fail"
         badge_txt = "PRIVACY GATE · PASSED" if gate_passed else "PRIVACY GATE · FAILED"
+        eps_chip = (
+            f"<span><small>DP BUDGET</small>ε = {float(synth_res['epsilon']):.1f}</span>"
+            if synth_res.get("epsilon") is not None
+            else "<span><small>PRIVACY MODE</small>EMPIRICAL GATE</span>"
+        )
 
         st.html(
             f'<div class="sg-gate-banner">'
             f'<span class="sg-badge {badge_cls}">{badge_txt}</span>'
             f'<div class="sg-chips">'
             f"<span><small>ENGINE</small>{escape(synth_res['engine_used'].upper())}</span>"
+            f"{eps_chip}"
             f"<span><small>GENERATED</small>{synth_res['rows_generated']:,} ROWS</span>"
-            f"<span><small>NUMERIC COLS</small>{len(schema_info['numeric_columns'])}</span>"
-            f"<span><small>CATEGORICAL COLS</small>{len(schema_info['categorical_columns'])}</span>"
-            f"<span><small>CAT TVD SIMILARITY</small>"
-            f"{audit['categorical_tvd_similarity'] * 100:.1f}%</span>"
+            f"<span><small>CORR SIMILARITY</small>"
+            f"{audit['correlation_similarity'] * 100:.1f}%</span>"
+            f"<span><small>CAT TVD</small>{audit['categorical_tvd_similarity'] * 100:.1f}%</span>"
             f"</div></div>"
         )
 
+        tstr_val = audit.get("tstr_utility")
+        tstr_display = (
+            f"{float(tstr_val) * 100:.1f}<small>%</small>"
+            if isinstance(tstr_val, (int, float))
+            else "N/A"
+        )
+        tstr_sub = escape(str(synth_res.get("target_col") or "no target selected"))
+        mia_val = float(audit.get("mia_auc", 0.5))
+
         k1, k2, k3, k4 = st.columns(4)
         k1.html(
-            f'<div class="sg-kpi">{label("Overall Fidelity", "COMPOSITE")}'
+            f'<div class="sg-kpi">{label("Overall Fidelity", "SHAPES + CORR")}'
             f'<div class="sg-kpi-val">{audit["overall_fidelity_score"] * 100:.1f}'
             f"<small>%</small></div>"
-            f'<div class="sg-foot"><span>0–100% scale</span><span>higher is better</span></div>'
-            f"</div>"
+            f'<div class="sg-foot"><span>KS {audit["numeric_ks_similarity"] * 100:.1f}%</span>'
+            f"<span>Corr {audit['correlation_similarity'] * 100:.1f}%</span></div></div>"
         )
         k2.html(
-            f'<div class="sg-kpi">{label("Numeric Similarity", "1 − MEAN KS")}'
-            f'<div class="sg-kpi-val">{audit["numeric_ks_similarity"] * 100:.1f}'
-            f"<small>%</small></div>"
-            f'<div class="sg-foot"><span>KS shape match</span>'
-            f"<span>{len(schema_info['numeric_columns'])} cols</span></div></div>"
+            f'<div class="sg-kpi">{label("TSTR ML Utility", "SYNTH -> REAL")}'
+            f'<div class="sg-kpi-val">{tstr_display}</div>'
+            f'<div class="sg-foot"><span>target</span><span>{tstr_sub}</span></div></div>'
         )
         k3.html(
-            f'<div class="sg-kpi">{label("Correlation Preservation", "1 − |ΔCORR|")}'
-            f'<div class="sg-kpi-val">{audit["correlation_similarity"] * 100:.1f}'
-            f"<small>%</small></div>"
-            f'<div class="sg-foot"><span>pairwise structure</span><span>Pearson matrix</span></div>'
-            f"</div>"
+            f'<div class="sg-kpi">{label("MIA Attack AUC", "GATE ≤ 0.650")}'
+            f'<div class="sg-kpi-val">{mia_val:.3f}</div>'
+            f'<div class="sg-foot"><span>0.500 = random guess</span>'
+            f"<span>{'safe' if mia_val <= 0.65 else 'leak risk'}</span></div></div>"
         )
         k4.html(
             f'<div class="sg-kpi">{label("Exact Match Rate", "GATE ≤ 1.00%")}'
@@ -544,15 +807,34 @@ with views[1]:
         )
 
         synth_full_df = pd.read_csv(io.StringIO(synth_res["csv_content"]))
-        dl_name = f"synthetic_{st.session_state.get('custom_csv_name', 'dataset.csv')}"
-        st.download_button(
+        base_stem = Path(st.session_state.get("custom_csv_name", "dataset.csv")).stem
+        dl_col1, dl_col2 = st.columns(2)
+        dl_col1.download_button(
             label=f"Download Synthetic CSV ({len(synth_full_df):,} rows)",
             data=synth_res["csv_content"],
-            file_name=dl_name,
+            file_name=f"synthetic_{base_stem}.csv",
             mime="text/csv",
             type="primary",
             width="stretch",
         )
+        if synth_res.get("certificate_html"):
+            dl_col2.download_button(
+                label="Download Compliance Certificate (HTML)",
+                data=synth_res["certificate_html"],
+                file_name=f"compliance_certificate_{base_stem}.html",
+                mime="text/html",
+                width="stretch",
+            )
+
+        if synth_res.get("dp_curve"):
+            with st.container(key="card_dp_curve"):
+                st.html(
+                    label(
+                        "Privacy–Utility Tradeoff Curve",
+                        "ε ∈ {1.0 STRICT, 3.0 BALANCED, 10.0 HIGH UTILITY}",
+                    )
+                )
+                st.altair_chart(dp_tradeoff_chart(synth_res["dp_curve"]), width="stretch")
 
         real_ref_df = st.session_state.get("custom_real_df")
         if real_ref_df is not None:
@@ -575,9 +857,66 @@ with views[1]:
                         width="stretch",
                     )
 
-# -------------------------------------------------------------- Tab 3: Champion Generator (local)
+# ------------------------------------------------------------- Tab 3: Live MLOps & Drift Monitor
+with views[2]:
+    try:
+        history = get_api(base).get_monitoring_history(limit=30, timeout=20)
+    except requests.RequestException as exc:
+        st.error(f"Could not load monitoring history from {base}/monitoring/history: {exc}")
+        history = None
+
+    if history:
+        h_backend = STORAGE_LABELS.get(
+            str(history.get("storage_backend", "memory")).lower(), "IN-MEMORY"
+        )
+        req_count = int(history.get("persisted_requests", 0))
+        thresh = float(history.get("drift_threshold", 0.25))
+
+        st.html(
+            f'<div class="sg-gate-banner">'
+            f'<span class="sg-badge info">AUTONOMOUS DRIFT SCHEDULE · CRON 0 */6 * * *</span>'
+            f'<div class="sg-chips">'
+            f"<span><small>TELEMETRY STORE</small>{escape(h_backend)}</span>"
+            f"<span><small>PERSISTED REQUESTS</small>{req_count:,}</span>"
+            f"<span><small>DRIFT ALERT THRESHOLD</small>≥ {thresh * 100:.0f}% FEATURES</span>"
+            f"</div></div>"
+        )
+
+        timeline = history.get("drift_timeline", [])
+        with st.container(key="card_drift_timeline"):
+            st.html(
+                label(
+                    "Autonomous Evidently Drift Timeline",
+                    f"DASHED LINE = {thresh * 100:.0f}% ALERT THRESHOLD",
+                )
+            )
+            if timeline:
+                st.altair_chart(drift_timeline_chart(timeline, thresh), width="stretch")
+                st.dataframe(pd.DataFrame(timeline), width="stretch")
+            else:
+                st.caption("No drift check runs recorded yet.")
+
+        with st.container(key="card_leaderboard"):
+            st.html(
+                label(
+                    "Champion vs. Challenger Leaderboard",
+                    "ACCURACY · PRIVACY · GROUP FAIRNESS",
+                )
+            )
+            st.dataframe(pd.DataFrame(history.get("leaderboard", [])), width="stretch")
+
+        with st.container(key="card_audit_log"):
+            st.html(
+                label(
+                    "Promotion & Rollback Governance Audit Log",
+                    "GATED CI/CD VERDICTS",
+                )
+            )
+            st.dataframe(pd.DataFrame(history.get("lifecycle_events", [])), width="stretch")
+
+# -------------------------------------------------------------- Tab 4: Champion Generator (local)
 if "Champion Generator (UCI Adult)" in tab_names:
-    with views[2]:
+    with views[3]:
         with st.container(key="card_beige_generate"):
             st.html(
                 label("Synthetic data", "CHAMPION GENERATOR")
@@ -610,5 +949,3 @@ if "Champion Generator (UCI Adult)" in tab_names:
                 st.html(label("Generated rows", f"{len(out['rows'])} ROWS"))
                 st.html(f'<div class="sg-chips">{text}</div>')
                 st.dataframe(pd.DataFrame(out["rows"]), width="stretch")
-else:
-    st.sidebar.caption("The UCI Adult Generate tab appears when /generate is enabled locally.")

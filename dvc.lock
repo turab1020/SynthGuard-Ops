@@ -431,8 +431,8 @@ stages:
       size: 1837
     - path: src/synthguard/stages/train_classifier.py
       hash: md5
-      md5: ce82c78143f9e0de994882f7857a70f3
-      size: 3531
+      md5: af555c3717fb20066bca66d4c311100d
+      size: 4094
     params:
       params.yaml:
         classifier:
@@ -443,5 +443,5 @@ stages:
     outs:
     - path: metrics/classifier.json
       hash: md5
-      md5: d23c2bd3c9656b80238feb99e017d68d
-      size: 392
+      md5: 6f4e21eaeca3cfb1bd80c204c1f01218
+      size: 587

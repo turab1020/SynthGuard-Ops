@@ -73,6 +73,15 @@ jobs:
             exit 0
           fi
           curl -fsS -X POST "$RENDER_DEPLOY_HOOK" -o /dev/null -w "deploy hook HTTP %{http_code}\n"
+      - name: Call the Render UI deploy hook (atomic UI deploy)
+        env:
+          RENDER_UI_DEPLOY_HOOK: ${{ secrets.RENDER_UI_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$RENDER_UI_DEPLOY_HOOK" ]; then
+            echo "::notice::RENDER_UI_DEPLOY_HOOK secret not set; skipping UI deploy"
+            exit 0
+          fi
+          curl -fsS -X POST "$RENDER_UI_DEPLOY_HOOK" -o /dev/null -w "UI deploy hook HTTP %{http_code}\n"
       - name: Wait until the live service runs this commit (or a later one on main)
         env:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}

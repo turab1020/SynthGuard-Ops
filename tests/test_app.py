@@ -51,11 +51,20 @@ def client(model_dir, monkeypatch, tmp_path):
 
 def test_health(client, monkeypatch):
     monkeypatch.delenv("GIT_COMMIT", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("SYNTHGUARD_DATASET_PROFILE", raising=False)
     monkeypatch.setenv("RENDER_GIT_COMMIT", "abc123")
     r = client.get("/health")
     assert r.status_code == 200
-    assert r.json() == {"status": "ok", "model_version": "7", "trained_on": "synthetic:tvae",
-                        "generate_enabled": False, "commit": "abc123"}  # fmt: skip
+    assert r.json() == {
+        "status": "ok",
+        "model_version": "7",
+        "trained_on": "synthetic:tvae",
+        "generate_enabled": False,
+        "storage_backend": "memory",
+        "dataset_profile": "uci_adult",
+        "commit": "abc123",
+    }
 
 
 def test_predict_returns_label_probability_and_shap(client, model_dir):

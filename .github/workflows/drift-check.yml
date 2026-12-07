@@ -1,12 +1,10 @@
 name: Drift check
 
-# Runs the Evidently drift check against the live API's recent requests.
-# - reports the result to the API (Prometheus gauges / Grafana) when SYNTHGUARD_DRIFT_TOKEN is set
-# - on an alert, sends repository_dispatch "drift-alert", which starts the retraining workflow
-# - uploads the HTML report as an artifact
-# Manual only: a sleeping free instance has an empty request buffer, so a timer would mostly
-# check nothing.
+# Runs the Evidently drift check against the live API's recent requests (persisted in PostgreSQL
+# when DATABASE_URL is configured). Runs autonomously every 6 hours and on manual dispatch.
 on:
+  schedule:
+    - cron: "0 */6 * * *"
   workflow_dispatch:
     inputs:
       url:
@@ -47,17 +45,21 @@ jobs:
       - name: Reference data (download -> pandera validate -> prepare)
         run: PATH="$PWD/.venv/bin:$PATH" .venv/bin/dvc repro prepare
       - name: Wake the service
-        run: .venv/bin/python scripts/smoke_test_api.py --url "${{ inputs.url }}" --wait 180
+        env:
+          API_URL: ${{ inputs.url || 'https://synthguard-ops.onrender.com' }}
+        run: .venv/bin/python scripts/smoke_test_api.py --url "$API_URL" --wait 180
       - name: Drift check
         id: drift
         env:
+          API_URL: ${{ inputs.url || 'https://synthguard-ops.onrender.com' }}
+          DO_DISPATCH: ${{ github.event_name == 'schedule' && 'true' || inputs.dispatch }}
           SYNTHGUARD_DRIFT_TOKEN: ${{ secrets.SYNTHGUARD_DRIFT_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           flags="--report"
-          if [ "${{ inputs.dispatch }}" = "true" ]; then flags="$flags --dispatch"; fi
+          if [ "$DO_DISPATCH" = "true" ]; then flags="$flags --dispatch"; fi
           set +e
-          .venv/bin/python scripts/check_drift.py --url "${{ inputs.url }}" $flags
+          .venv/bin/python scripts/check_drift.py --url "$API_URL" $flags
           code=$?
           set -e
           echo "exit=$code" >> "$GITHUB_OUTPUT"

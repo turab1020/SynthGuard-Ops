@@ -1,4 +1,16 @@
 seed: 42
+dataset_profile: "uci_adult"
+dataset_profiles:
+  uci_adult:
+    label: "UCI Adult Census Income"
+    target: income
+    positive_label: ">50K"
+    protected_attributes: [sex, race]
+  credit_default:
+    label: "UCI Credit Card Default"
+    target: default_payment_next_month
+    positive_label: "1"
+    protected_attributes: [sex, education]
 data:
   url: https://archive.ics.uci.edu/static/public/2/adult.zip
   member: adult.data
@@ -33,6 +45,8 @@ gate: {max_drop: 0.01}
 # Alert when this share of the 14 input columns drifts, or the predicted probability drifts.
 # Measured: normal traffic 1-2 of 14 columns drift by chance (0.07-0.14); shifted 4-5 (0.29-0.36).
 drift: {threshold: 0.25, reference_rows: 5000, window: 1000, min_requests: 100}
+# group fairness gate across protected attributes on the real hold-out set
+fairness: {max_dp_diff: 0.25, protected_attributes: [sex, race]}
 smoke:
   rows: 1000
   epochs: 1

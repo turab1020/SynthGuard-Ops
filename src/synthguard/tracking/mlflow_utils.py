@@ -1,4 +1,4 @@
-"""MLflow helpers: tracking URI, candidate runs and reproducibility tags."""
+"""MLflow helpers: local SQLite or remote DagsHub URI, auth, runs and reproducibility tags."""
 
 from __future__ import annotations
 
@@ -17,13 +17,34 @@ DEFAULT_TRACKING_URI = f"sqlite:///{PROJECT_ROOT / 'mlflow.db'}"
 
 
 def get_tracking_uri() -> str:
-    """MLFLOW_TRACKING_URI if set, else the project's local SQLite DB."""
-    return os.environ.get("MLFLOW_TRACKING_URI", DEFAULT_TRACKING_URI)
+    """MLFLOW_TRACKING_URI if set (e.g. DagsHub remote HTTPS URI), else local SQLite DB."""
+    uri = os.environ.get("MLFLOW_TRACKING_URI", "").strip()
+    return uri or DEFAULT_TRACKING_URI
+
+
+def mlflow_config_summary() -> dict[str, str | bool]:
+    """Inspect active MLflow tracking destination and Basic Auth configuration (DagsHub-ready)."""
+    uri = get_tracking_uri()
+    username = os.environ.get("MLFLOW_TRACKING_USERNAME", "").strip()
+    password = os.environ.get("MLFLOW_TRACKING_PASSWORD", "").strip()
+    is_remote = uri.startswith(("http://", "https://", "databricks"))
+    return {
+        "tracking_uri": uri,
+        "backend": "remote" if is_remote else "sqlite",
+        "auth_configured": bool(username and password),
+    }
 
 
 def setup_mlflow(experiment: str = EXPERIMENT_NAME) -> str:
-    """Point MLflow at our tracking store and select the experiment. Returns experiment id."""
-    mlflow.set_tracking_uri(get_tracking_uri())
+    """Point MLflow at local SQLite or remote DagsHub store and select the experiment."""
+    uri = get_tracking_uri()
+    username = os.environ.get("MLFLOW_TRACKING_USERNAME", "").strip()
+    password = os.environ.get("MLFLOW_TRACKING_PASSWORD", "").strip()
+    if username:
+        os.environ["MLFLOW_TRACKING_USERNAME"] = username
+    if password:
+        os.environ["MLFLOW_TRACKING_PASSWORD"] = password
+    mlflow.set_tracking_uri(uri)
     return mlflow.set_experiment(experiment).experiment_id
 
 

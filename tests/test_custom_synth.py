@@ -70,8 +70,9 @@ def test_capabilities_always_includes_copula(client, monkeypatch):
     assert body["min_rows"] == 20 and body["max_rows"] == 5000 and body["max_columns"] == 30
 
     monkeypatch.setattr(service, "sdv_available", lambda: False)
+    monkeypatch.setattr(service, "snsynth_available", lambda: False)
     cloud_body = client.get("/capabilities").json()
-    assert cloud_body["engines"] == ["copula"]
+    assert cloud_body["engines"] == ["copula", "dp_copula"]
     assert cloud_body["tvae_available"] is False
 
 
@@ -101,7 +102,7 @@ def test_synthesize_copula_returns_audit_preview_and_csv(client):
         "correlation_similarity",
         "overall_fidelity_score",
     }
-    assert set(audit) == expected_keys
+    assert expected_keys <= set(audit)
     assert isinstance(audit["exact_match_rate"], float)
     assert 0.0 <= audit["exact_match_rate"] <= 1.0
     assert audit["privacy_gate"] in {"passed", "failed"}
