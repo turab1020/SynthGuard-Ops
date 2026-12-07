@@ -10,5 +10,13 @@
   "precision": 0.6717594874322326,
   "recall": 0.5795068027210885,
   "holdout_rows": 9762,
-  "positive_rate": 0.24093423478795328
+  "positive_rate": 0.24093423478795328,
+  "fairness": {
+    "sex_dp_diff": 0.212644,
+    "sex_eo_diff": 0.155461,
+    "race_dp_diff": 0.176819,
+    "race_eo_diff": 0.229127,
+    "max_dp_diff": 0.25,
+    "fairness_gate": "passed"
+  }
 }

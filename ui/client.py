@@ -132,22 +132,49 @@ class Api:
             pause=pause,
         )
 
+    def get_model_audit(self, timeout: float = WAKE_TIMEOUT, pause: float = 5.0) -> dict:
+        """GET /model/audit returning live fairness & bias gate metrics and profile metadata."""
+        return self._with_wake_retry(
+            lambda: self._get("/model/audit", timeout=min(60, timeout)),
+            timeout=timeout,
+            pause=pause,
+        )
+
+    def get_monitoring_history(
+        self, limit: int = 30, timeout: float = WAKE_TIMEOUT, pause: float = 5.0
+    ) -> dict:
+        """GET /monitoring/history returning drift timeline, leaderboard & lifecycle events."""
+        return self._with_wake_retry(
+            lambda: self._get("/monitoring/history", timeout=min(60, timeout), limit=limit),
+            timeout=timeout,
+            pause=pause,
+        )
+
     def synthesize_csv(
         self,
         file_bytes: bytes,
         filename: str = "dataset.csv",
         n_rows: int = 500,
         engine: str = "copula",
+        epsilon: float = 3.0,
+        target_col: str | None = None,
         timeout: float = WAKE_TIMEOUT,
         pause: float = 5.0,
     ) -> dict:
-        """POST /synthesize with multipart CSV upload and cold-start retry handling."""
+        """POST /synthesize with multipart CSV upload, optional DP epsilon & target_col."""
+        form_data: dict[str, str] = {
+            "n_rows": str(int(n_rows)),
+            "engine": engine,
+            "epsilon": str(float(epsilon)),
+        }
+        if target_col and target_col.strip():
+            form_data["target_col"] = target_col.strip()
 
         def _post() -> dict:
             r = self.http.post(
                 f"{self.base}/synthesize",
                 files={"file": (filename, file_bytes, "text/csv")},
-                data={"n_rows": str(int(n_rows)), "engine": engine},
+                data=form_data,
                 timeout=max(SYNTH_TIMEOUT, min(SYNTH_TIMEOUT, timeout)),
             )
             if r.status_code in (400, 422):

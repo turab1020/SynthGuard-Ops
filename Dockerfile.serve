@@ -17,12 +17,16 @@ RUN XGB=$(grep -E '^xgboost==' requirements.lock | cut -d= -f3) \
     && grep -vE '^(xgboost|torch|nvidia-.*)==' requirements.lock > /tmp/constraints.txt \
     && pip install -c /tmp/constraints.txt \
         fastapi uvicorn python-multipart pandas numpy scipy scikit-learn joblib prometheus-client pandera pyyaml \
-        "xgboost-cpu==${XGB}"
+        "xgboost-cpu==${XGB}" \
+    && pip install psycopg2-binary
 
 COPY pyproject.toml .
+COPY params.yaml .
 COPY src ./src
 RUN pip install --no-deps .
 COPY deploy/model ./deploy/model
+COPY metrics/classifier.json ./metrics/classifier.json
+COPY reports ./reports
 
 RUN useradd --create-home --uid 1000 synthguard
 USER synthguard

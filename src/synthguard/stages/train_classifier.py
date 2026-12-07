@@ -18,6 +18,7 @@ from mlflow import MlflowClient
 
 from synthguard.config import PROJECT_ROOT, load_params, register_alias, set_seed
 from synthguard.data.schema import COLUMNS
+from synthguard.evaluation.fairness import audit_fairness
 from synthguard.generators.runner import SYNTH_DIR, load_processed
 from synthguard.serving.classifier import evaluate, train
 from synthguard.tracking.mlflow_utils import common_tags, start_candidate_run
@@ -44,14 +45,25 @@ def main() -> dict:
 
     pipeline = train(synthetic, params["classifier"], seed)
     scores = evaluate(pipeline, holdout)
+    fair_cfg = params.get("fairness", {})
+    fairness = audit_fairness(
+        pipeline,
+        holdout,
+        max_dp_diff=float(fair_cfg.get("max_dp_diff", 0.25)),
+        protected_cols=tuple(fair_cfg.get("protected_attributes", ["sex", "race"])),
+    )
 
     with start_candidate_run("classifier", role="serving", stage="train_classifier") as run:
         mlflow.log_params({f"xgb_{k}": v for k, v in params["classifier"].items()})
         mlflow.log_params({"seed": seed, "trained_on": f"synthetic:{generator}",
                            "train_rows": len(synthetic)})  # fmt: skip
         mlflow.log_metrics({f"holdout_{k}": v for k, v in scores.items()})
+        mlflow.log_metrics(
+            {f"fairness_{k}": v for k, v in fairness.items() if isinstance(v, (int, float))}
+        )
         mlflow.set_tags({"source_generator": generator,
-                         "source_generator_version": registered["version"]})  # fmt: skip
+                         "source_generator_version": registered["version"],
+                         "fairness_gate": str(fairness["fairness_gate"])})  # fmt: skip
         example = synthetic.drop(columns="income").head(3)
         info = mlflow.sklearn.log_model(
             pipeline,
@@ -69,7 +81,8 @@ def main() -> dict:
     client.set_registered_model_alias(MODEL_NAME, alias, version.version)
 
     benchmark = {"model_name": MODEL_NAME, "alias": alias, "version": str(version.version),
-                 "run_id": run_id, "trained_on": f"synthetic:{generator}", **scores}  # fmt: skip
+                 "run_id": run_id, "trained_on": f"synthetic:{generator}", **scores,
+                 "fairness": fairness}  # fmt: skip
     scores_path(alias).write_text(json.dumps(benchmark, indent=2))
     print(f"classifier v{version.version} @{alias}: hold-out ROC-AUC {scores['roc_auc']:.4f} "
           f"(trained on {generator} synthetic data)")  # fmt: skip
