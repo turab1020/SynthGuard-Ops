@@ -68,6 +68,8 @@ def test_capabilities_always_includes_copula(client, monkeypatch):
     body = r.json()
     assert "copula" in body["engines"]
     assert body["min_rows"] == 20 and body["max_rows"] == 5000 and body["max_columns"] == 100
+    assert body["max_upload_mb"] == 10
+    assert body["privacy_gate"] == {"max_mia_auc": 0.65, "max_exact_match_rate": 0.01}
 
     monkeypatch.setattr(service, "sdv_available", lambda: False)
     monkeypatch.setattr(service, "snsynth_available", lambda: False)

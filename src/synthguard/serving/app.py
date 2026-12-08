@@ -40,11 +40,16 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 from synthguard.data.schema import CATEGORIES, MISSING_CLEAN, RANGES
 from synthguard.monitoring.store import TelemetryStore
 from synthguard.serving.custom_synth import (
+    DP_ENGINES,
     MAX_COLS,
     MAX_EPSILON,
     MAX_ROWS,
+    MAX_UPLOAD_BYTES,
     MIN_EPSILON,
     MIN_ROWS,
+    QUICK_GATE_MAX_EXACT_MATCH,
+    QUICK_GATE_MAX_MIA_AUC,
+    SYNTH_ENGINES,
     build_compliance_certificate_html,
     compute_privacy_utility_curve,
     compute_quick_audit,
@@ -372,6 +377,11 @@ def capabilities():
         "min_epsilon": MIN_EPSILON,
         "max_epsilon": MAX_EPSILON,
         "default_epsilon": 3.0,
+        "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+        "privacy_gate": {
+            "max_mia_auc": QUICK_GATE_MAX_MIA_AUC,
+            "max_exact_match_rate": QUICK_GATE_MAX_EXACT_MATCH,
+        },
     }
 
 
@@ -384,7 +394,7 @@ async def synthesize(
     target_col: str | None = Form(None),
 ):
     eng = engine.strip().lower()
-    allowed_engines = {"copula", "dp_copula", "tvae", "dp_ctgan"}
+    allowed_engines = set(SYNTH_ENGINES)
     if eng not in allowed_engines:
         CUSTOM_SYNTH.labels(eng or "unknown", "error").inc()
         raise HTTPException(
@@ -393,7 +403,7 @@ async def synthesize(
     if not (1 <= n_rows <= MAX_ROWS):
         CUSTOM_SYNTH.labels(eng, "error").inc()
         raise HTTPException(422, f"n_rows must be between 1 and {MAX_ROWS}.")
-    is_dp = eng in {"dp_copula", "dp_ctgan"}
+    is_dp = eng in DP_ENGINES
     if is_dp and not (MIN_EPSILON <= epsilon <= MAX_EPSILON):
         CUSTOM_SYNTH.labels(eng, "error").inc()
         raise HTTPException(422, f"epsilon must be between {MIN_EPSILON} and {MAX_EPSILON}.")
@@ -402,7 +412,7 @@ async def synthesize(
     if not raw or not raw.strip():
         CUSTOM_SYNTH.labels(eng, "error").inc()
         raise HTTPException(400, "Uploaded CSV file is empty.")
-    if len(raw) > 10 * 1024 * 1024:
+    if len(raw) > MAX_UPLOAD_BYTES:
         CUSTOM_SYNTH.labels(eng, "error").inc()
         raise HTTPException(422, "Uploaded CSV exceeds the 10 MB limit.")
 
