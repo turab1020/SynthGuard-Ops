@@ -63,12 +63,42 @@ def shap_chart(rows: pd.DataFrame) -> alt.LayerChart:
     )
 
 
+def _as_dates(series: pd.Series) -> pd.Series | None:
+    """Parsed dates when >= 90 % of a text column are dates (else None)."""
+    if pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series):
+        return None
+    values = series.dropna().astype(str)
+    if values.empty or not values.str.contains(r"\d[-/.]\d", regex=True).mean() >= 0.9:
+        return None
+    parsed = pd.to_datetime(values, errors="coerce", format="mixed")
+    return parsed.dropna() if parsed.notna().mean() >= 0.9 else None
+
+
 def distribution_chart(real_df: pd.DataFrame, synth_df: pd.DataFrame, col: str) -> alt.Chart:
     """Compare real vs synthetic marginal distributions for any numeric or categorical column."""
     is_num = pd.api.types.is_numeric_dtype(real_df[col]) and not pd.api.types.is_bool_dtype(
         real_df[col]
     )
-    if is_num:
+    r_dates, s_dates = _as_dates(real_df[col]), _as_dates(synth_df[col])
+    if not is_num and r_dates is not None and s_dates is not None:
+        combined = pd.concat([r_dates, s_dates], ignore_index=True)
+        days = combined.astype("int64") // 86_400_000_000_000
+        edges = np.linspace(float(days.min()), float(days.max()) + 1, 13)
+        r_hist, _ = np.histogram(r_dates.astype("int64") // 86_400_000_000_000, bins=edges)
+        s_hist, _ = np.histogram(s_dates.astype("int64") // 86_400_000_000_000, bins=edges)
+        starts = pd.to_datetime(edges[:-1], unit="D")
+        labels = [f"{d:%Y-%m-%d}" for d in starts]
+        plot_df = pd.DataFrame(
+            {
+                "bucket": labels * 2,
+                "order": list(range(len(labels))) * 2,
+                "source": ["Real"] * len(labels) + ["Synthetic"] * len(labels),
+                "share": np.concatenate(
+                    [r_hist / max(len(r_dates), 1), s_hist / max(len(s_dates), 1)]
+                ),
+            }
+        )
+    elif is_num:
         r_vals = pd.to_numeric(real_df[col], errors="coerce").dropna()
         s_vals = pd.to_numeric(synth_df[col], errors="coerce").dropna()
         combined = pd.concat([r_vals, s_vals], ignore_index=True)

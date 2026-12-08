@@ -63,7 +63,8 @@ def _set_active(raw: bytes, name: str) -> None:
     SS["custom_csv_bytes"] = raw
     SS["custom_csv_name"] = name
     SS["custom_real_df"] = pd.read_csv(io.BytesIO(raw))
-    SS.pop("custom_synth_result", None)
+    for key in ("custom_synth_result", "gen_result", "gen_result_key", "gen_error", "cfg_lab_rows"):
+        SS.pop(key, None)
 
 
 def _clean(base: str, original: dict, selected: list[dict], preview: bool) -> dict | None:

@@ -184,8 +184,39 @@ button[data-testid="stBaseButton-secondary"] { text-transform: uppercase; letter
 .sg-badge.warn {
   background: rgba(232, 194, 122, .14); color: #E8C27A; border: 1px solid rgba(232, 194, 122, .4);
 }
+
+/* ---------- M2: presets table, gates table, candidates, verdict */
+.sg-table-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--card); }
+.sg-table { width: 100%; border-collapse: collapse; font-size: 12.5px; color: var(--cream); }
+.sg-table th, .sg-table td { padding: 8px 12px; border-bottom: 1px solid var(--line);
+  text-align: left; vertical-align: top; white-space: nowrap; }
+.sg-table thead th { color: var(--muted); font-weight: 500; text-transform: uppercase;
+  letter-spacing: .08em; font-size: 11px; }
+.sg-table tbody th { font-weight: 500; color: var(--beige); }
+.sg-table th small { color: var(--muted); margin-left: 6px; }
+.sg-table .sg-col-active { background: rgba(126, 147, 185, .16); color: var(--cream); }
+.sg-table thead .sg-col-active { color: var(--cream); box-shadow: inset 0 -2px 0 var(--steel-2); }
+.sg-table td.ok { color: #7CE0A8; }
+.sg-table td.bad { color: #F29B91; }
+.sg-table td.na { color: var(--muted); }
+.sg-table tr.sg-gate-row th, .sg-table tr.sg-gate-row td { font-weight: 700;
+  letter-spacing: .06em; background: rgba(255, 255, 255, .02); }
+.sg-list { margin: 8px 0 4px; padding-left: 18px; color: #E4E7EF; font-size: 13px;
+  line-height: 1.55; }
+.sg-list li { margin: 2px 0; }
+.sg-cand-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.sg-cand-badges .sg-badge { padding: 4px 8px; font-size: 10.5px; }
+.sg-verdict { background: var(--card); border: 1px solid var(--line); border-left-width: 4px;
+  padding: 14px 18px; }
+.sg-verdict.pass { border-left-color: #7CE0A8; }
+.sg-verdict.warn { border-left-color: #E8C27A; }
+.sg-verdict.fail { border-left-color: #F29B91; }
+.sg-verdict-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.sg-verdict-head .sg-badge { font-size: 15px; padding: 8px 14px; }
+
 @media (max-width: 640px) {
   .sg-stepper { grid-template-columns: repeat(2, 1fr); }
   .sg-issue { grid-template-columns: 80px 1fr; }
   .sg-issue > span:last-child { grid-column: 1 / -1; }
+  .sg-table th, .sg-table td { padding: 6px 8px; font-size: 11.5px; }
 }
