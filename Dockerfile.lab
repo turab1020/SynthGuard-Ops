@@ -1,0 +1,33 @@
+# Lab API for the local demo (docker-compose.demo.yml). NOT used by Render: Dockerfile.serve
+# stays the light production image. Dependencies come from requirements-lab.txt, pinned by
+# requirements.lock; xgboost-cpu is the same build Dockerfile.serve uses.
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    SYNTHGUARD_MODEL_DIR=/app/deploy/model \
+    SYNTHGUARD_ENABLE_GENERATE=0
+
+WORKDIR /app
+
+COPY requirements.lock requirements-lab.txt ./
+RUN XGB=$(grep -E '^xgboost==' requirements.lock | cut -d= -f3) \
+    && grep -vE '^(xgboost|torch|nvidia-.*)==' requirements.lock > /tmp/constraints.txt \
+    && pip install -c /tmp/constraints.txt -r requirements-lab.txt "xgboost-cpu==${XGB}"
+
+COPY pyproject.toml params.yaml ./
+COPY src ./src
+RUN pip install --no-deps .
+COPY deploy/model ./deploy/model
+COPY metrics/classifier.json ./metrics/classifier.json
+COPY reports ./reports
+
+RUN useradd --create-home --uid 1000 synthguard
+USER synthguard
+
+EXPOSE 8000
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=6 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"
+CMD ["uvicorn", "synthguard.serving.app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

@@ -45,3 +45,5 @@ monitoring/logs/*.jsonl
 
 # drift reports (uploaded as CI artifacts)
 reports/drift/
+# local demo state (seeded demo CSVs, future demo DB)
+demo_state/

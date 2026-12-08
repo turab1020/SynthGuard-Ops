@@ -159,3 +159,33 @@ button[data-testid="stBaseButton-secondary"] { text-transform: uppercase; letter
   background: rgba(80, 99, 133, .16); border-left: 3px solid var(--steel-2);
   padding: 10px 14px; font-size: 12.5px; color: #E4E7EF; line-height: 1.5;
 }
+
+/* ---------- CSV studio stepper & Dataset Lab */
+.sg-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.sg-step { display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--card);
+  border-bottom: 2px solid var(--line); color: var(--muted); font-size: 12px; letter-spacing: .1em;
+  text-transform: uppercase; }
+.sg-step b { font-weight: 500; color: var(--muted); }
+.sg-step.open { color: #D9D8CB; }
+.sg-step.done { color: var(--cream); border-bottom-color: var(--steel); }
+.sg-step.done b { color: var(--steel-2); }
+.sg-step.active { color: var(--cream); background: var(--steel); border-bottom-color: var(--cream); }
+.sg-step.active b { color: var(--cream); }
+.sg-card.sg-auto { min-height: 0; height: auto; }
+.sg-chips.sg-tight { margin-top: 6px; }
+.sg-chips.sg-tight span { padding: 5px 8px; font-size: 11.5px; }
+.sg-issues { display: grid; gap: 6px; margin-top: 10px; }
+.sg-issue { display: grid; grid-template-columns: 92px minmax(90px, 180px) 1fr; gap: 10px;
+  align-items: center; font-size: 12.5px; color: #D9D8CB; padding: 6px 0;
+  border-bottom: 1px solid var(--line); }
+.sg-issue b { color: var(--cream); font-weight: 500; overflow-wrap: anywhere; }
+.sg-issue .sg-badge { justify-content: center; padding: 4px 6px; font-size: 10.5px; }
+.sg-issue.more { display: block; color: var(--muted); }
+.sg-badge.warn {
+  background: rgba(232, 194, 122, .14); color: #E8C27A; border: 1px solid rgba(232, 194, 122, .4);
+}
+@media (max-width: 640px) {
+  .sg-stepper { grid-template-columns: repeat(2, 1fr); }
+  .sg-issue { grid-template-columns: 80px 1fr; }
+  .sg-issue > span:last-child { grid-column: 1 / -1; }
+}

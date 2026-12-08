@@ -136,3 +136,22 @@ def test_api_url_from_env(monkeypatch):
     assert ui.api_url() == "http://localhost:8000"
     monkeypatch.delenv("SYNTHGUARD_API_URL")
     assert ui.api_url() == ui.DEFAULT_API
+
+
+def test_lab_profile_clean_and_demo_through_the_client(api):
+    demo = api.lab_demo("imbalanced_churn")
+    raw = demo["csv_content"].encode()
+    prof = api.lab_profile(raw, demo["filename"], target="churn")
+    assert prof["target"] == "churn" and prof["imbalance"]["imbalanced"] is True
+    drop = [{"type": "drop_column", "column": "exit_survey_completed"}]
+    preview = api.lab_clean(raw, drop, demo["filename"])
+    assert "csv_content" not in preview and preview["columns_after"] == 9
+    applied = api.lab_clean(raw, drop, demo["filename"], preview=False)
+    assert "exit_survey_completed" not in applied["csv_content"].splitlines()[0]
+
+
+def test_lab_errors_become_readable_value_errors(api):
+    with pytest.raises(ValueError, match="rows"):
+        api.lab_profile(b"a,b\n1,2\n", "tiny.csv")
+    with pytest.raises(ValueError, match="valid JSON|Action 1"):
+        api.lab_clean(b"a,b\n" + b"1,2\n" * 30, [{"type": "nope"}], "x.csv")

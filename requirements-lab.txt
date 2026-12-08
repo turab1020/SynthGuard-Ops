@@ -1,0 +1,15 @@
+# Lab / demo image only (Dockerfile.lab, docker-compose.demo.yml). Never used by Dockerfile.serve
+# or Dockerfile.ui, so the Render images stay light. Versions are pinned by requirements.lock
+# (installed with `pip install -c`), so the lab runs the same library versions as training/CI.
+# M1 (Dataset Lab) needs only the serving stack; heavier engines are added in later milestones.
+fastapi
+uvicorn
+python-multipart
+pandas
+numpy
+scipy
+scikit-learn
+joblib
+prometheus-client
+pandera
+pyyaml

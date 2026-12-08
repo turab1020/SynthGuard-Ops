@@ -1,0 +1,35 @@
+# Local live demo: lab API + UI, one command (`make demo`). Not used by Render or CI.
+#   API  http://localhost:8000/docs      UI  http://localhost:8501
+# The UI image is the unchanged Dockerfile.ui; it talks to the lab API inside the compose network.
+# Uploaded files are processed in memory; nothing is mounted for user data. demo_state/ (seeded
+# demo CSVs for manual uploads) is created by `make demo-reset`.
+name: synthguard-demo
+
+services:
+  lab-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.lab
+    image: synthguard-lab-api
+    ports:
+      - "8000:8000"
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+    image: synthguard-ui
+    environment:
+      SYNTHGUARD_API_URL: http://lab-api:8000
+      SYNTHGUARD_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      lab-api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 6

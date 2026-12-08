@@ -9,7 +9,7 @@ OMP_ENV := DYLD_LIBRARY_PATH=$(CURDIR)/$(VENV)/lib/python3.11/site-packages/torc
 endif
 
 .PHONY: setup lint format test reproduce smoke ui lock export serve serve-docker rollback \
-	rollback-registry
+	rollback-registry lab-setup test-lab demo demo-reset demo-down
 
 setup:
 	python3.11 -m venv $(VENV)
@@ -65,3 +65,31 @@ rollback:
 rollback-registry:
 	$(OMP_ENV) $(PY) scripts/rollback.py --registry
 	$(OMP_ENV) $(PY) scripts/export_models.py
+
+# ---------------------------------------------------------------- local lab / live demo
+# Lab tests need the UI libraries too (streamlit/altair); CI skips those tests.
+lab-setup:
+	$(PY) -m pip install -q -r ui/requirements.txt
+
+# Dataset Lab + UI tests, including the ones CI skips (-rs lists anything still skipped).
+test-lab: lab-setup
+	$(OMP_ENV) $(BIN)/pytest -rs tests/test_lab.py tests/test_lab_routes.py \
+		tests/test_ui_components.py tests/test_ui_client.py
+
+DEMO_COMPOSE = docker compose -f docker-compose.demo.yml
+
+# Lab API (:8000) + UI (:8501); waits until both health checks pass.
+demo:
+	$(DEMO_COMPOSE) up -d --build --wait
+	@echo "UI  http://localhost:8501   API  http://localhost:8000/docs"
+
+# Clear all demo state, re-seed the demo CSVs (demo_state/datasets) and start fresh.
+demo-reset:
+	$(DEMO_COMPOSE) down -v --remove-orphans
+	rm -rf demo_state
+	$(PY) scripts/make_demo_data.py --out demo_state/datasets
+	$(DEMO_COMPOSE) up -d --build --wait
+	@echo "UI  http://localhost:8501   API  http://localhost:8000/docs"
+
+demo-down:
+	$(DEMO_COMPOSE) down --remove-orphans
