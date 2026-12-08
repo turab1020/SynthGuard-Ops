@@ -41,6 +41,9 @@ from starlette.formparsers import MultiPartParser
 
 from synthguard.data.schema import CATEGORIES, MISSING_CLEAN, RANGES
 from synthguard.lab.demo_data import DEMO_DATASETS
+from synthguard.lab.gates import THRESHOLDS
+from synthguard.lab.imbalance import BALANCE_METHODS
+from synthguard.lab.presets import DEFAULT_PRESET, preset_table
 from synthguard.monitoring.store import TelemetryStore
 from synthguard.serving.custom_synth import (
     DP_ENGINES,
@@ -403,7 +406,16 @@ def capabilities():
             "max_mia_auc": QUICK_GATE_MAX_MIA_AUC,
             "max_exact_match_rate": QUICK_GATE_MAX_EXACT_MATCH,
         },
-        "lab": {"profile": True, "clean": True, "demo_datasets": list(DEMO_DATASETS)},
+        "lab": {
+            "profile": True,
+            "clean": True,
+            "demo_datasets": list(DEMO_DATASETS),
+            "generate": True,
+            "gates": THRESHOLDS,
+            "presets": preset_table(),
+            "default_preset": DEFAULT_PRESET,
+            "balance_methods": list(BALANCE_METHODS),
+        },
     }
 
 
@@ -693,6 +705,8 @@ _ROUTES = {
     "/monitoring/history",
     "/lab/profile",
     "/lab/clean",
+    "/lab/recommend",
+    "/lab/generate",
     *(f"/lab/demo/{name}" for name in DEMO_DATASETS),
 }
 for _route in (
@@ -743,4 +757,4 @@ def _log_request(features: dict, label: str, probability: float, model_version: 
         f.write(json.dumps(record) + "\n")
 
 
-app.include_router(build_lab_router(REGISTRY))
+app.include_router(build_lab_router(REGISTRY, capabilities))

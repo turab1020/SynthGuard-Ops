@@ -1,4 +1,5 @@
-"""Dataset Lab routes: POST /lab/profile, POST /lab/clean, GET /lab/demo/{name}.
+"""Dataset Lab routes: POST /lab/profile, /lab/clean, /lab/recommend, /lab/generate and
+GET /lab/demo/{name}.
 
 Uploads are parsed in memory and never written to disk, logs or metrics. Error messages say
 what is wrong without echoing column names or values. The only metric is a request counter whose
@@ -9,23 +10,28 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from prometheus_client import CollectorRegistry, Counter
+from starlette.concurrency import run_in_threadpool
 
 from synthguard.lab.cleaning import apply_cleaning, suggest_cleaning
 from synthguard.lab.demo_data import DEMO_DATASETS
+from synthguard.lab.generate import run_generation
 from synthguard.lab.health import health_score
 from synthguard.lab.imbalance import class_balance
 from synthguard.lab.pii import detect_pii
+from synthguard.lab.presets import DEFAULT_PRESET, PRESETS, preset_table
 from synthguard.lab.profile import profile_dataframe
+from synthguard.lab.recommend import recommend_engine, sensitive_columns
 from synthguard.lab.target import detect_leakage, suggest_targets
 from synthguard.serving.custom_synth import MAX_COLS, MAX_ROWS, MAX_UPLOAD_BYTES, MIN_ROWS
 
 SAMPLE_ROWS = 10
-ENDPOINTS = ("profile", "clean", "demo")
+ENDPOINTS = ("profile", "clean", "demo", "recommend", "generate")
 
 
 def parse_upload(raw: bytes) -> pd.DataFrame:
@@ -78,8 +84,19 @@ def analyse(df: pd.DataFrame, target: str | None) -> dict[str, Any]:
     }
 
 
-def build_router(registry: CollectorRegistry) -> APIRouter:
-    """Router for /lab/*, with its request counter registered on the service's registry."""
+def _target_or_none(df: pd.DataFrame, target: str | None) -> str | None:
+    chosen = target.strip() if target and target.strip() else None
+    if chosen and chosen not in df.columns:
+        raise HTTPException(422, "The selected target column is not in the table.")
+    return chosen
+
+
+def build_router(
+    registry: CollectorRegistry, capabilities: Callable[[], dict[str, Any]]
+) -> APIRouter:
+    """Router for /lab/*, with its request counter registered on the service's registry.
+
+    `capabilities` returns the service's /capabilities body (available engines)."""
     router = APIRouter(prefix="/lab", tags=["dataset lab"])
     calls = Counter(
         "synthguard_lab_requests_total",
@@ -114,10 +131,7 @@ def build_router(registry: CollectorRegistry) -> APIRouter:
 
         def run() -> dict[str, Any]:
             df = parse_upload(raw)
-            chosen = target.strip() if target and target.strip() else None
-            if chosen and chosen not in df.columns:
-                raise HTTPException(422, "The selected target column is not in the table.")
-            return analyse(df, chosen)
+            return analyse(df, _target_or_none(df, target))
 
         return counted("profile", run)
 
@@ -155,6 +169,55 @@ def build_router(registry: CollectorRegistry) -> APIRouter:
             return body
 
         return counted("clean", run)
+
+    @router.post("/recommend")
+    async def lab_recommend(file: UploadFile = File(...)):  # noqa: B008
+        """Engine recommendation with reasons for each Safer / Balanced / More accurate preset,
+        plus the preset table (candidates, ε and gate thresholds)."""
+        raw = await file.read()
+
+        def run() -> dict[str, Any]:
+            df = parse_upload(raw)
+            profile = profile_dataframe(df)
+            pii = detect_pii(df)
+            caps = capabilities()
+            return {
+                "default_preset": DEFAULT_PRESET,
+                "presets": preset_table(),
+                "recommendations": {
+                    name: recommend_engine(profile, caps, pii, name) for name in PRESETS
+                },
+                "sensitive_columns": sensitive_columns(profile, pii),
+                "datetime_columns": profile["kinds"].get("datetime", 0),
+            }
+
+        return counted("recommend", run)
+
+    @router.post("/generate")
+    async def lab_generate(
+        file: UploadFile = File(...),  # noqa: B008
+        target: str | None = Form(None),
+        preset: str = Form(DEFAULT_PRESET),
+        n_rows: int | None = Form(None),
+        balance: str | None = Form(None),
+    ):
+        """Generate 3 fixed-seed candidates for the preset, audit each against a real hold-out,
+        apply the privacy and utility gates, rank only privacy-passing candidates and return
+        the verdict (APPROVED / APPROVED_WITH_WARNINGS / REJECTED) with reasons and fixes."""
+        raw = await file.read()
+
+        def run() -> dict[str, Any]:
+            df = parse_upload(raw)
+            return run_generation(
+                df,
+                _target_or_none(df, target),
+                capabilities(),
+                preset_name=preset,
+                n_rows=n_rows,
+                balance=balance.strip() if balance and balance.strip() else None,
+            )
+
+        return await run_in_threadpool(counted, "generate", run)
 
     @router.get("/demo/{name}")
     def lab_demo(name: str):

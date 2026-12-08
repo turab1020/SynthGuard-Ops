@@ -26,7 +26,7 @@ FALLBACK_CAPS = {
     "max_rows": 5000,
     "max_columns": 100,
 }
-FALLBACK_PRIVACY_GATE = {"max_mia_auc": 0.65, "max_exact_match_rate": 0.01}
+FALLBACK_PRIVACY_GATE = {"max_mia_auc": 0.60, "max_exact_match_rate": 0.01}
 
 LOGO = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'

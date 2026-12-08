@@ -220,6 +220,29 @@ class Api:
         data = {"actions": json.dumps(actions), "preview": "true" if preview else "false"}
         return self._post_csv("/lab/clean", file_bytes, filename, data)
 
+    def lab_recommend(self, file_bytes: bytes, filename: str = "dataset.csv") -> dict:
+        """POST /lab/recommend: preset table and an engine recommendation per preset."""
+        return self._post_csv("/lab/recommend", file_bytes, filename, {})
+
+    def lab_generate(
+        self,
+        file_bytes: bytes,
+        filename: str = "dataset.csv",
+        target: str | None = None,
+        preset: str = "balanced",
+        n_rows: int | None = None,
+        balance: str | None = None,
+    ) -> dict:
+        """POST /lab/generate: candidates, gates, chosen candidate and verdict."""
+        data: dict = {"preset": preset}
+        if target:
+            data["target"] = target
+        if n_rows:
+            data["n_rows"] = str(int(n_rows))
+        if balance:
+            data["balance"] = balance
+        return self._post_csv("/lab/generate", file_bytes, filename, data)
+
     def lab_demo(self, name: str) -> dict:
         """GET /lab/demo/{name}: a seeded synthetic demo table as CSV text."""
         return self._get(f"/lab/demo/{name}", timeout=LAB_TIMEOUT)

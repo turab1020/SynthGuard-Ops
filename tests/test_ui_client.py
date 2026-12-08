@@ -155,3 +155,15 @@ def test_lab_errors_become_readable_value_errors(api):
         api.lab_profile(b"a,b\n1,2\n", "tiny.csv")
     with pytest.raises(ValueError, match="valid JSON|Action 1"):
         api.lab_clean(b"a,b\n" + b"1,2\n" * 30, [{"type": "nope"}], "x.csv")
+
+
+def test_lab_recommend_and_generate_through_the_client(api):
+    demo = api.lab_demo("imbalanced_churn")
+    raw = demo["csv_content"].encode()
+    rec = api.lab_recommend(raw, demo["filename"])
+    assert rec["recommendations"]["safer"]["epsilon"] == 1.0
+    out = api.lab_generate(raw, demo["filename"], target="churn", preset="accurate", n_rows=400)
+    assert out["preset"]["name"] == "accurate" and out["rows_generated"] == 400
+    assert len(out["candidates"]) == 3 and out["verdict"]["status"]
+    with pytest.raises(ValueError, match="classification target"):
+        api.lab_generate(raw, demo["filename"], target="monthly_charges", balance="smote")

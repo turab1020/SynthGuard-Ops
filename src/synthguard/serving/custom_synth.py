@@ -34,7 +34,7 @@ SYNTH_ENGINES = ("copula", "dp_copula", "tvae", "dp_ctgan")
 DP_ENGINES = frozenset({"dp_copula", "dp_ctgan"})
 # Quick-audit privacy gate used by /synthesize, the certificate and the UI (via /capabilities).
 QUICK_GATE_MAX_EXACT_MATCH = 0.01
-QUICK_GATE_MAX_MIA_AUC = 0.65
+QUICK_GATE_MAX_MIA_AUC = 0.60  # docs/metrics.md privacy gate
 
 
 def sdv_available() -> bool:

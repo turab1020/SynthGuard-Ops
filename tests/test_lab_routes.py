@@ -186,3 +186,72 @@ def test_lab_routes_write_nothing_to_disk(client, monkeypatch):
     assert r.status_code == 200
     assert client.get("/lab/demo/imbalanced_churn").status_code == 200
     assert writes == []
+
+
+# ------------------------------------------------------------------ M2: recommend and generate
+def cleaned_messy(client, messy) -> pd.DataFrame:
+    prof = client.post("/lab/profile", files=upload(messy)).json()
+    actions = json.dumps([a for a in prof["suggested_actions"] if a["selected"]])
+    body = client.post(
+        "/lab/clean", files=upload(messy), data={"actions": actions, "preview": "false"}
+    ).json()
+    return pd.read_csv(io.StringIO(body["csv_content"]))
+
+
+def test_capabilities_expose_gates_and_presets(client):
+    lab = client.get("/capabilities").json()["lab"]
+    assert lab["generate"] is True and lab["default_preset"] == "balanced"
+    assert lab["gates"]["privacy"]["max_mia_auc"] == 0.60
+    assert lab["gates"]["utility"]["min_utility_ratio"] == 0.85
+    assert [p["label"] for p in lab["presets"]] == ["Safer", "Balanced", "More accurate"]
+    assert lab["balance_methods"] == ["smote", "oversample"]
+
+
+def test_recommend_returns_one_recommendation_per_preset(client, messy):
+    body = client.post("/lab/recommend", files=upload(messy)).json()
+    assert set(body["recommendations"]) == {"safer", "balanced", "accurate"}
+    assert all(r["reasons"] for r in body["recommendations"].values())
+    assert {"email", "phone"} <= set(body["sensitive_columns"])
+    assert body["datetime_columns"] == 1
+
+
+def test_generate_on_cleaned_messy_file_is_approved(client, messy):
+    clean = cleaned_messy(client, messy)
+    r = client.post(
+        "/lab/generate", files=upload(clean), data={"target": "churned", "preset": "balanced"}
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["verdict"]["status"] in {"APPROVED", "APPROVED_WITH_WARNINGS"}
+    assert len(body["candidates"]) == 3 and body["chosen"]
+    chosen = next(c for c in body["candidates"] if c["id"] == body["chosen"])
+    assert chosen["privacy_gate"]["passed"] and chosen["metrics"]["trtr"] >= 0.75
+    out = pd.read_csv(io.StringIO(body["csv_content"]))
+    assert list(out.columns) == list(clean.columns) and len(out) == len(clean)
+    pd.to_datetime(out["signup_date"], format="%Y-%m-%d")  # dates come back as dates
+
+
+def test_generate_rejects_raw_messy_file_and_names_columns_to_drop(client, messy):
+    body = client.post("/lab/generate", files=upload(messy), data={"target": "churned"}).json()
+    assert body["verdict"]["status"] == "REJECTED" and body["csv_content"] is None
+    assert any("email" in fix for fix in body["verdict"]["fixes"])
+
+
+def test_generate_errors_are_generic(client, messy):
+    r = client.post("/lab/generate", files=upload(messy), data={"target": "secret_column"})
+    assert r.status_code == 422 and "secret" not in r.text
+    r = client.post("/lab/generate", files=upload(messy), data={"preset": "turbo"})
+    assert r.status_code == 422 and "turbo" not in r.text
+
+
+def test_generate_keeps_names_and_values_out_of_logs_and_metrics(client, messy, caplog):
+    caplog.set_level(logging.DEBUG)
+    clean = cleaned_messy(client, messy)
+    client.post("/lab/generate", files=upload(clean), data={"target": "churned"})
+    client.post("/lab/recommend", files=upload(messy))
+    text = client.get("/metrics").text
+    assert 'synthguard_lab_requests_total{endpoint="generate",outcome="ok"}' in text
+    for col in messy.columns:
+        assert col not in caplog.text
+        assert f'"{col}"' not in text
+    assert "@example.com" not in caplog.text

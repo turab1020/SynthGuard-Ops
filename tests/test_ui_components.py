@@ -133,7 +133,7 @@ def test_action_labels_and_change_log():
 
 
 def test_privacy_gate_limits_prefers_the_api_and_falls_back():
-    assert theme.privacy_gate_limits({}) == {"max_mia_auc": 0.65, "max_exact_match_rate": 0.01}
+    assert theme.privacy_gate_limits({}) == {"max_mia_auc": 0.60, "max_exact_match_rate": 0.01}
     caps = {"privacy_gate": {"max_mia_auc": 0.6}}
     assert theme.privacy_gate_limits(caps) == {"max_mia_auc": 0.6, "max_exact_match_rate": 0.01}
 
@@ -205,3 +205,119 @@ def test_views_expose_render(module):
     pytest.importorskip("requests")
     view = importlib.import_module(f"views.{module}")
     assert callable(view.render)
+
+
+# ------------------------------------------------------------------ M2 generation cards
+def _lab_result(with_id: bool) -> dict:
+    """A real /lab/generate body (same function the route calls) for a small table."""
+    import numpy as np
+
+    from synthguard.lab.generate import run_generation
+
+    rng = np.random.default_rng(0)
+    n = 300
+    tenure = rng.integers(1, 60, n)
+    df = pd.DataFrame(
+        {
+            "tenure": tenure,
+            "plan": rng.choice(["A", "B"], n),
+            "spend": np.round(rng.normal(50, 12, n), 2),
+            "churn": np.where(rng.random(n) < 1 / (1 + np.exp(0.08 * tenure - 2)), "Y", "N"),
+        }
+    )
+    if with_id:
+        df.insert(0, "user_ref", [f"<b>U{i}</b>" for i in range(n)])
+    return run_generation(df, "churn", {"engines": ["copula", "dp_copula"]}, "balanced")
+
+
+def test_preset_mapping_table_shows_every_threshold_and_highlights_active():
+    from components import gen_cards
+
+    from synthguard.lab.presets import preset_table
+
+    out = gen_cards.preset_mapping_table(preset_table(), "safer")
+    for text in (
+        "Safer",
+        "Balanced",
+        "More accurate",
+        "dp_copula ε=0.5",
+        "copula",
+        "0.550",
+        "0.600",
+        "0.5%",
+        "1.0%",
+        "85.0%",
+        "90.0%",
+        "75.0%",
+    ):
+        assert text in out
+    assert out.count("sg-col-active") == 8  # header + 7 rows, one column
+
+
+def test_fmt_value_units():
+    from components import gen_cards
+
+    assert gen_cards.fmt_value("max_exact_match_rate", 0.01) == "1.0%"
+    assert gen_cards.fmt_value("epsilon_range", [0.1, 10.0]) == "0.1–10"
+    assert gen_cards.fmt_value("epsilon_range", 3.0) == "3"
+    assert gen_cards.fmt_value("max_mia_auc", 0.6) == "0.600"
+    assert gen_cards.fmt_value("max_identifier_columns", 1) == "1"
+    assert gen_cards.fmt_value("min_dcr_ratio", None) == "—"
+
+
+def test_rejected_result_renders_fail_banner_and_escapes_names():
+    from components import gen_cards
+
+    result = _lab_result(with_id=True)
+    banner = gen_cards.verdict_banner(result["verdict"], "Balanced")
+    assert 'class="sg-verdict fail"' in banner and "REJECTED" in banner
+    assert "How to fix" in banner and "&lt;b&gt;" not in banner  # values never in fixes
+    assert "user_ref" in banner
+    cards = [gen_cards.candidate_card(c, result["chosen"]) for c in result["candidates"]]
+    assert all("NOT RANKED" in c for c in cards)
+    table = gen_cards.gates_table(result["candidates"])
+    assert "✗" in table and "Direct identifiers" in table and "FAIL" in table
+
+
+def test_approved_result_renders_chosen_candidate_and_gates():
+    from components import gen_cards
+
+    result = _lab_result(with_id=False)
+    assert result["verdict"]["status"] in {"APPROVED", "APPROVED_WITH_WARNINGS"}
+    cards = [gen_cards.candidate_card(c, result["chosen"]) for c in result["candidates"]]
+    assert sum("CHOSEN" in c for c in cards) == 1
+    table = gen_cards.gates_table(result["candidates"])
+    assert table.count("<th>") >= 4 and "n/a" in table  # epsilon n/a for the plain copula
+    assert "TSTR / TRTR" in table and "≤ 0.600" in table
+    rec = gen_cards.recommendation_card(result["recommendation"], "Balanced")
+    assert "dp_copula" in rec and "ε = 3" in rec
+    assert "<li>" in gen_cards.notes_card(result["notes"])
+
+
+def test_candidate_card_for_skipped_and_gates_table_without_runs():
+    from components import gen_cards
+
+    skipped = {"id": "c3", "label": "copula", "status": "skipped", "message": "Skipped: <x>"}
+    assert "Skipped: &lt;x&gt;" in gen_cards.candidate_card(skipped, None)
+    assert "nothing to gate" in gen_cards.gates_table([skipped])
+
+
+def test_generation_view_imports():
+    pytest.importorskip("streamlit")
+    pytest.importorskip("requests")
+    view = importlib.import_module("views.generation")
+    assert callable(view.configure) and callable(view.generate)
+    assert view.available({"lab": {"generate": True}}) and not view.available({})
+
+
+def test_distribution_chart_bins_dates_as_dates():
+    pytest.importorskip("altair")
+    from components import charts
+
+    days = pd.date_range("2022-01-01", periods=400, freq="D").strftime("%Y-%m-%d")
+    real = pd.DataFrame({"d": days, "c": ["x"] * 400})
+    spec = charts.distribution_chart(real, real.iloc[::2], "d").to_dict()
+    rows = next(iter(spec["datasets"].values()))
+    assert len({r["bucket"] for r in rows}) == 12
+    assert rows[0]["bucket"] == "2022-01-01"
+    assert charts._as_dates(real["c"]) is None and charts._as_dates(pd.Series([1, 2])) is None

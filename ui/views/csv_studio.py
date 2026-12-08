@@ -22,11 +22,13 @@ from components.html import label
 from components.sample_data import build_sample_dataset
 from components.theme import ENGINE_LABELS, privacy_gate_limits
 
-from views import dataset_lab
+from views import dataset_lab, generation
 
 SS = st.session_state
 NO_TARGET = "(None — unsupervised fidelity & MIA only)"
 LAB_KEYS = ("lab_profile", "lab_profile_key", "lab_error", "lab_preview", "lab_applied")
+GEN_KEYS = ("gen_result", "gen_result_key", "gen_error", "gen_rec", "gen_rec_key")
+TABLE_CFG = ("cfg_target", "cfg_lab_rows", "cfg_balance")  # depend on the loaded table
 
 
 def _goto(step: int) -> None:
@@ -38,7 +40,7 @@ def _load(raw: bytes, name: str, df: pd.DataFrame, advance: bool = False) -> Non
     """Make a new table the original and the active dataset; reset later steps."""
     SS["studio_original"] = {"bytes": raw, "name": name, "df": df}
     SS["custom_csv_bytes"], SS["custom_csv_name"], SS["custom_real_df"] = raw, name, df
-    for key in (*LAB_KEYS, "custom_synth_result", "studio_target", "cfg_target"):
+    for key in (*LAB_KEYS, *GEN_KEYS, *TABLE_CFG, "custom_synth_result", "studio_target"):
         SS.pop(key, None)
     SS["studio_reached"] = 2
     if advance:
@@ -124,7 +126,7 @@ def _step_upload(base: str, caps: dict, engines_avail: list[str]) -> None:
     _nav(1, can_continue="studio_original" in SS)
 
 
-def _step_configure(engines_avail: list[str]) -> None:
+def _step_configure(base: str, caps: dict, engines_avail: list[str]) -> None:
     active_df = SS.get("custom_real_df")
     if active_df is None:
         st.html('<div class="sg-card empty">LOAD A DATASET IN STEP 1 FIRST</div>')
@@ -140,6 +142,10 @@ def _step_configure(engines_avail: list[str]) -> None:
     else:
         wanted = "churned" if "churned" in target_options else target_options[-1]
     target_idx = target_options.index(wanted) if wanted in target_options else 0
+    if generation.available(caps):
+        generation.configure(base, caps, target_options, target_idx)
+        _nav(3)
+        return
     default_eng = "dp_copula" if "dp_copula" in engines_avail else engines_avail[0]
     engine_now = SS.get("cfg_engine", default_eng)
 
@@ -184,6 +190,10 @@ def _step_configure(engines_avail: list[str]) -> None:
 def _step_generate(base: str, caps: dict) -> None:
     if "custom_csv_bytes" not in SS:
         st.html('<div class="sg-card empty">LOAD A DATASET IN STEP 1 FIRST</div>')
+        _nav(4)
+        return
+    if generation.available(caps):
+        generation.generate(base, caps)
         _nav(4)
         return
     engine_choice = SS.get("cfg_engine", "dp_copula")
@@ -361,6 +371,6 @@ def render(base: str, caps: dict, engines_avail: list[str]) -> None:
         dataset_lab.render(base, caps)
         _nav(2, can_continue="studio_original" in SS and not SS.get("lab_error"))
     elif step == 3:
-        _step_configure(engines_avail)
+        _step_configure(base, caps, engines_avail)
     else:
         _step_generate(base, caps)
