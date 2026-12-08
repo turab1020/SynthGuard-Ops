@@ -53,6 +53,7 @@ LAST = [
     "Aslam",
     "Farooq",
 ]
+SNAPSHOT = pd.Timestamp("2025-06-30")
 CITIES = ["Lahore", "Karachi", "Islamabad", "Rawalpindi", "Faisalabad", "Multan"]
 
 
@@ -71,7 +72,11 @@ def make_messy_customers(n: int = 2000, seed: int = 7) -> pd.DataFrame:
     spend = np.round(plan_fee + rng.normal(0, 8, base) + 0.15 * tenure, 2)
     income = np.round(rng.lognormal(11.0, 0.45, base), -2)
     tickets = rng.poisson(np.where(plan == "Basic", 2.0, 1.0))
-    churn_p = 1 / (1 + np.exp(-(-1.3 + 0.45 * tickets - 0.03 * tenure)))
+    # Churn is learnable: more tickets, short tenure and the Basic plan raise the risk.
+    basic = (plan == "Basic").astype(float)
+    churn_p = 1 / (1 + np.exp(-(-0.9 + 0.8 * tickets - 0.07 * tenure + 0.9 * basic)))
+    # Sign-up date follows from tenure (months before the snapshot), so the date carries signal.
+    signup = SNAPSHOT - pd.to_timedelta(tenure * 30 + rng.integers(0, 30, base), unit="D")
     city = rng.choice(CITIES, base, p=[0.3, 0.3, 0.15, 0.1, 0.1, 0.05]).astype(object)
     df = pd.DataFrame(
         {
@@ -86,9 +91,7 @@ def make_messy_customers(n: int = 2000, seed: int = 7) -> pd.DataFrame:
                 f"{rng.integers(1_000_000, 9_999_999)}"
                 for _ in range(base)
             ],
-            "signup_date": (
-                pd.Timestamp("2021-01-01") + pd.to_timedelta(rng.integers(0, 1400, base), unit="D")
-            ).strftime("%Y-%m-%d"),
+            "signup_date": signup.strftime("%Y-%m-%d"),
             "age": age,
             "annual_income": income,
             "city": city,
