@@ -73,7 +73,7 @@ lab-setup:
 
 # Dataset Lab + UI tests, including the ones CI skips (-rs lists anything still skipped).
 test-lab: lab-setup
-	$(OMP_ENV) $(BIN)/pytest -rs tests/test_lab.py tests/test_lab_routes.py \
+	$(OMP_ENV) $(BIN)/pytest -rs tests/test_lab.py tests/test_lab_routes.py tests/test_lab_generate.py \
 		tests/test_ui_components.py tests/test_ui_client.py
 
 DEMO_COMPOSE = docker compose -f docker-compose.demo.yml
