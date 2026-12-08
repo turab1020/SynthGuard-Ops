@@ -191,6 +191,14 @@ def test_every_gate_check_has_an_explanation():
     assert keys <= set(explain.FAILURES)
 
 
+def test_fmt_value_units():
+    assert explain.fmt_value("epsilon_range", 3.0) == "3"
+    assert explain.fmt_value("epsilon_range", [0.1, 10.0]) == "0.1–10"
+    assert explain.fmt_value("max_exact_match_rate", 0.01) == "1.0%"
+    assert explain.fmt_value("min_dcr_ratio", 1.4) == "1.40"
+    assert explain.fmt_value("max_mia_auc", None) == "—"
+
+
 def test_explainer_not_applicable_and_passed_paths():
     assert explain.explain_check(_check("max_mia_auc", 0.5, 0.6, passed=True)) == []
     na = _check("min_utility_ratio", None, 0.85, applicable=False, note="no target selected")

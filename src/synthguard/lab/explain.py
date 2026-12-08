@@ -66,8 +66,10 @@ def fmt_value(check: str, value: Any) -> str:
         return "—"
     if check in {"max_exact_match_rate", "min_fidelity", "min_utility_ratio"}:
         return f"{float(value):.1%}"
-    if check == "epsilon_range" and isinstance(value, list | tuple):
-        return f"{value[0]:g}–{value[1]:g}"
+    if check == "epsilon_range":
+        if isinstance(value, list | tuple):
+            return f"{value[0]:g}–{value[1]:g}"
+        return f"{float(value):g}"
     if check == "max_identifier_columns":
         return str(int(value))
     return f"{float(value):.2f}" if check == "min_dcr_ratio" else f"{float(value):.3f}"
