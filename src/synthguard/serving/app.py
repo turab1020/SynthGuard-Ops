@@ -27,6 +27,7 @@ import joblib
 import pandas as pd
 import yaml
 from fastapi import FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import JSONResponse
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     CollectorRegistry,
@@ -36,8 +37,10 @@ from prometheus_client import (
     generate_latest,
 )
 from pydantic import BaseModel, ConfigDict, Field, create_model
+from starlette.formparsers import MultiPartParser
 
 from synthguard.data.schema import CATEGORIES, MISSING_CLEAN, RANGES
+from synthguard.lab.demo_data import DEMO_DATASETS
 from synthguard.monitoring.store import TelemetryStore
 from synthguard.serving.custom_synth import (
     DP_ENGINES,
@@ -62,6 +65,7 @@ from synthguard.serving.custom_synth import (
     snsynth_available,
 )
 from synthguard.serving.explain import FEATURES, explain
+from synthguard.serving.lab_routes import build_router as build_lab_router
 
 
 def _resolve_project_root() -> Path:
@@ -237,6 +241,10 @@ app = FastAPI(
     description="Income classifier trained only on synthetic data, with TreeSHAP explanations.",
     version="2.1",
 )
+# Keep multipart uploads up to the size limit in memory: Starlette otherwise spools file parts
+# over 1 MB to a temporary file on disk, and uploaded data must never touch the disk.
+MultiPartParser.spool_max_size = MAX_UPLOAD_BYTES + 2**20
+UPLOAD_OVERHEAD = 64 * 1024  # multipart boundaries and form fields around the file
 
 
 @app.middleware("http")
@@ -254,6 +262,19 @@ async def observe(request: Request, call_next):
     if response.status_code >= 500:
         ERRORS.labels(endpoint).inc()
     return response
+
+
+@app.middleware("http")
+async def limit_lab_uploads(request: Request, call_next):
+    """Reject oversized /lab uploads before the body is read (so nothing large is buffered)."""
+    if request.method == "POST" and request.url.path.startswith("/lab/"):
+        length = request.headers.get("content-length", "")
+        if length.isdigit() and int(length) > MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD:
+            return JSONResponse(
+                {"detail": f"Uploaded CSV exceeds the {MAX_UPLOAD_BYTES // 2**20} MB limit."},
+                status_code=413,
+            )
+    return await call_next(request)
 
 
 @app.get("/")
@@ -382,6 +403,7 @@ def capabilities():
             "max_mia_auc": QUICK_GATE_MAX_MIA_AUC,
             "max_exact_match_rate": QUICK_GATE_MAX_EXACT_MATCH,
         },
+        "lab": {"profile": True, "clean": True, "demo_datasets": list(DEMO_DATASETS)},
     }
 
 
@@ -669,6 +691,9 @@ _ROUTES = {
     "/monitoring/requests",
     "/monitoring/drift",
     "/monitoring/history",
+    "/lab/profile",
+    "/lab/clean",
+    *(f"/lab/demo/{name}" for name in DEMO_DATASETS),
 }
 for _route in (
     "/health",
@@ -716,3 +741,6 @@ def _log_request(features: dict, label: str, probability: float, model_version: 
         return
     with open(path, "a") as f:
         f.write(json.dumps(record) + "\n")
+
+
+app.include_router(build_lab_router(REGISTRY))

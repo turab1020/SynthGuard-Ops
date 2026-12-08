@@ -1,0 +1,178 @@
+"""Dataset Lab routes: POST /lab/profile, POST /lab/clean, GET /lab/demo/{name}.
+
+Uploads are parsed in memory and never written to disk, logs or metrics. Error messages say
+what is wrong without echoing column names or values. The only metric is a request counter whose
+labels are fixed strings (endpoint, outcome), never derived from the data.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from typing import Any
+
+import pandas as pd
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from prometheus_client import CollectorRegistry, Counter
+
+from synthguard.lab.cleaning import apply_cleaning, suggest_cleaning
+from synthguard.lab.demo_data import DEMO_DATASETS
+from synthguard.lab.health import health_score
+from synthguard.lab.imbalance import class_balance
+from synthguard.lab.pii import detect_pii
+from synthguard.lab.profile import profile_dataframe
+from synthguard.lab.target import detect_leakage, suggest_targets
+from synthguard.serving.custom_synth import MAX_COLS, MAX_ROWS, MAX_UPLOAD_BYTES, MIN_ROWS
+
+SAMPLE_ROWS = 10
+ENDPOINTS = ("profile", "clean", "demo")
+
+
+def parse_upload(raw: bytes) -> pd.DataFrame:
+    """Bytes of an uploaded CSV -> DataFrame, with the same limits as /synthesize."""
+    if not raw or not raw.strip():
+        raise HTTPException(400, "Uploaded CSV file is empty.")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(422, f"Uploaded CSV exceeds the {MAX_UPLOAD_BYTES // 2**20} MB limit.")
+    try:
+        df = pd.read_csv(io.BytesIO(raw))
+    except Exception as exc:  # parser messages can quote file content, so they are not echoed
+        raise HTTPException(400, "Could not parse the file as CSV.") from exc
+    n_rows, n_cols = df.shape
+    if n_cols == 0:
+        raise HTTPException(422, "CSV must contain at least 1 column.")
+    if n_rows < MIN_ROWS or n_rows > MAX_ROWS:
+        raise HTTPException(
+            422, f"CSV has {n_rows} rows; between {MIN_ROWS} and {MAX_ROWS} rows are required."
+        )
+    if n_cols > MAX_COLS:
+        raise HTTPException(422, f"CSV has {n_cols} columns; at most {MAX_COLS} are allowed.")
+    df.columns = [str(c).strip() for c in df.columns]
+    if any(not c for c in df.columns):
+        raise HTTPException(422, "CSV contains an empty column name.")
+    return df
+
+
+def records(df: pd.DataFrame, n: int = SAMPLE_ROWS) -> list[dict[str, Any]]:
+    """First n rows as JSON-safe records (NaN -> null)."""
+    return json.loads(df.head(n).to_json(orient="records", date_format="iso"))
+
+
+def analyse(df: pd.DataFrame, target: str | None) -> dict[str, Any]:
+    """Profile, health, PII, target suggestions, imbalance, leakage and suggested fixes."""
+    profile = profile_dataframe(df)
+    pii = detect_pii(df)
+    targets = suggest_targets(df, profile)
+    source = "user" if target else "suggested" if targets else None
+    chosen = target or (targets[0]["column"] if targets else None)
+    return {
+        "profile": profile,
+        "health": health_score(profile),
+        "pii": pii,
+        "targets": targets,
+        "target": chosen,
+        "target_source": source,
+        "imbalance": class_balance(df, chosen) if chosen else None,
+        "leakage": detect_leakage(df, chosen) if chosen else [],
+        "suggested_actions": suggest_cleaning(df, profile, pii),
+    }
+
+
+def build_router(registry: CollectorRegistry) -> APIRouter:
+    """Router for /lab/*, with its request counter registered on the service's registry."""
+    router = APIRouter(prefix="/lab", tags=["dataset lab"])
+    calls = Counter(
+        "synthguard_lab_requests_total",
+        "Dataset Lab requests by outcome",
+        ["endpoint", "outcome"],
+        registry=registry,
+    )
+    for endpoint in ENDPOINTS:
+        calls.labels(endpoint, "ok")
+        calls.labels(endpoint, "error")
+
+    def counted(endpoint: str, fn, *args):
+        try:
+            result = fn(*args)
+        except HTTPException:
+            calls.labels(endpoint, "error").inc()
+            raise
+        except ValueError as exc:  # lab functions phrase these without data values
+            calls.labels(endpoint, "error").inc()
+            raise HTTPException(422, str(exc)) from exc
+        calls.labels(endpoint, "ok").inc()
+        return result
+
+    @router.post("/profile")
+    async def lab_profile(
+        file: UploadFile = File(...),  # noqa: B008
+        target: str | None = Form(None),
+    ):
+        """Profile an uploaded CSV: column types and stats, health score with issues, PII
+        findings, target suggestions, class balance, leakage and suggested cleaning actions."""
+        raw = await file.read()
+
+        def run() -> dict[str, Any]:
+            df = parse_upload(raw)
+            chosen = target.strip() if target and target.strip() else None
+            if chosen and chosen not in df.columns:
+                raise HTTPException(422, "The selected target column is not in the table.")
+            return analyse(df, chosen)
+
+        return counted("profile", run)
+
+    @router.post("/clean")
+    async def lab_clean(
+        file: UploadFile = File(...),  # noqa: B008
+        actions: str = Form("[]"),
+        preview: bool = Form(True),
+    ):
+        """Apply cleaning actions. preview=true returns the change log and 10 sample rows;
+        preview=false also returns the cleaned CSV. Health is scored before and after."""
+        raw = await file.read()
+
+        def run() -> dict[str, Any]:
+            df = parse_upload(raw)
+            try:
+                parsed = json.loads(actions)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(422, "actions must be valid JSON.") from exc
+            cleaned, log = apply_cleaning(df, parsed)
+            body: dict[str, Any] = {
+                "preview": preview,
+                "rows_before": int(len(df)),
+                "rows_after": int(len(cleaned)),
+                "columns_before": int(df.shape[1]),
+                "columns_after": int(cleaned.shape[1]),
+                "change_log": log,
+                "sample_before": records(df),
+                "sample_rows": records(cleaned),
+                "health_before": health_score(profile_dataframe(df)),
+                "health_after": health_score(profile_dataframe(cleaned)),
+            }
+            if not preview:
+                body["csv_content"] = cleaned.to_csv(index=False)
+            return body
+
+        return counted("clean", run)
+
+    @router.get("/demo/{name}")
+    def lab_demo(name: str):
+        """A seeded, fully synthetic demo table as CSV text (generated in memory)."""
+
+        def run() -> dict[str, Any]:
+            if name not in DEMO_DATASETS:
+                choices = list(DEMO_DATASETS)
+                raise HTTPException(404, f"Unknown demo dataset. Choose from {choices}.")
+            df = DEMO_DATASETS[name]()
+            return {
+                "name": name,
+                "filename": f"{name}.csv",
+                "rows": int(len(df)),
+                "columns": int(df.shape[1]),
+                "csv_content": df.to_csv(index=False),
+            }
+
+        return counted("demo", run)
+
+    return router
