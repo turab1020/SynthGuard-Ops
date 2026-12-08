@@ -74,9 +74,12 @@ lab-setup:
 # Dataset Lab + UI tests, including the ones CI skips (-rs lists anything still skipped).
 test-lab: lab-setup
 	$(OMP_ENV) $(BIN)/pytest -rs tests/test_lab.py tests/test_lab_routes.py tests/test_lab_generate.py \
+		tests/test_lab_report.py \
 		tests/test_ui_components.py tests/test_ui_client.py
 
 DEMO_COMPOSE = docker compose -f docker-compose.demo.yml
+# The lab API records this commit in provenance.json.
+export GIT_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
 
 # Lab API (:8000) + UI (:8501); waits until both health checks pass.
 demo:

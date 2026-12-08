@@ -7,7 +7,7 @@ from html import escape
 from components.html import label, ring
 from components.theme import GREEN_ACCENT, RED_ACCENT
 
-STEPS = ("Upload", "Profile & Clean", "Configure", "Generate & Audit")
+STEPS = ("Upload", "Profile & Clean", "Configure", "Generate & Audit", "Compare & Report")
 IN_MEMORY_NOTE = "Files are processed in memory and not stored."
 AMBER = "#E8C27A"
 SEVERITY_CLASS = {"high": "fail", "medium": "warn", "low": "info"}

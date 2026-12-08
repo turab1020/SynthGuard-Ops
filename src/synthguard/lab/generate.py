@@ -148,6 +148,7 @@ def verdict(
                 "status": REJECTED,
                 "reasons": ["No candidate could be generated for this table."],
                 "fixes": ["Check step 2 for empty or constant columns and try again."],
+                "candidate_id": None,
             }
         closest = min(
             ran,
@@ -163,7 +164,12 @@ def verdict(
         ]
         reasons += [_explain(k) for k in failed]
         fixes = _privacy_fixes({k["check"] for k in failed}, sensitive, high_card)
-        return {"status": REJECTED, "reasons": reasons, "fixes": fixes}
+        return {
+            "status": REJECTED,
+            "reasons": reasons,
+            "fixes": fixes,
+            "candidate_id": closest["id"],
+        }
 
     m = chosen["metrics"]
     reasons = [
@@ -183,7 +189,7 @@ def verdict(
         else:
             reasons.append(f"Utility gate passed: fidelity {m['overall_fidelity_score']:.0%}.")
         reasons += [f"Note: utility ratio not judged, {k['note']}." for k in skipped_util]
-        return {"status": APPROVED, "reasons": reasons, "fixes": []}
+        return {"status": APPROVED, "reasons": reasons, "fixes": [], "candidate_id": chosen["id"]}
 
     reasons += [_explain(k) for k in failed_util]
     fixes = ["Choose 'More accurate' (higher ε) to keep more detail."]
@@ -193,7 +199,7 @@ def verdict(
             fixes.append("The target is imbalanced: try 'Balance classes' in step 3.")
     if any(k["check"] == "min_fidelity" for k in failed_util):
         fixes.append("Clip outliers in step 2; extreme values distort the fitted distributions.")
-    return {"status": WARNINGS, "reasons": reasons, "fixes": fixes}
+    return {"status": WARNINGS, "reasons": reasons, "fixes": fixes, "candidate_id": chosen["id"]}
 
 
 def run_generation(
@@ -296,6 +302,7 @@ def run_generation(
         "recommendation": recommendation,
         "target": target,
         "rows_generated": n_out,
+        "split_seed": seed,
         "balance": balance_info,
         "notes": notes,
         "chosen": chosen["id"] if chosen else None,

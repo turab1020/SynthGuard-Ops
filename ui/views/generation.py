@@ -15,7 +15,6 @@ import pandas as pd
 import requests
 import streamlit as st
 from components import gen_cards
-from components.charts import distribution_chart
 from components.connection import get_api
 from components.html import label
 
@@ -106,6 +105,14 @@ def configure(base: str, caps: dict, target_options: list[str], target_idx: int)
     SS["cfg_target"] = None if target_choice == NO_TARGET else target_choice
 
 
+def current_result() -> dict | None:
+    """The step-4 result if it matches the active table and the current settings."""
+    result = SS.get("gen_result")
+    if result and SS.get("gen_result_key") == (_data_key(), tuple(sorted(_config().items()))):
+        return result
+    return None
+
+
 def _run(base: str, cfg: dict) -> None:
     try:
         with st.spinner("Generating 3 candidates and auditing each against a real hold-out …"):
@@ -139,8 +146,8 @@ def generate(base: str, caps: dict) -> None:
     if SS.get("gen_error"):
         st.error(SS["gen_error"])
         return
-    result = SS.get("gen_result")
-    if not result or SS.get("gen_result_key") != (_data_key(), tuple(sorted(cfg.items()))):
+    result = current_result()
+    if not result:
         st.html(
             '<div class="sg-card empty">NO CANDIDATES YET · press GENERATE to build 3 fixed-seed '
             "candidates, gate them and get a verdict</div>"
@@ -180,15 +187,7 @@ def _show(result: dict, preset_label: str) -> None:
     with right, st.container(key="card_gen_synth"):
         st.html(label("Chosen synthetic", "FIRST 10 ROWS"))
         st.dataframe(synth.head(10), width="stretch")
-    with st.container(key="card_gen_dist"):
-        st.html(label("Distribution comparison", "REAL VS CHOSEN SYNTHETIC"))
-        options = list(real.columns)
-        target = SS.get("cfg_target")
-        col = st.selectbox(
-            "Column to compare",
-            options=options,
-            index=options.index(target) if target in options else 0,
-            key="gen_dist_col",
-        )
-        if col in synth.columns:
-            st.altair_chart(distribution_chart(real, synth, col), width="stretch")
+    st.html(
+        '<div class="sg-note">Continue to <b>Compare &amp; Report</b> for the real vs synthetic '
+        "explorer, the correlation heatmap, the report and the download bundle.</div>"
+    )

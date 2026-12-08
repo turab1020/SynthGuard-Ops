@@ -1,5 +1,5 @@
-"""Dataset Lab routes: POST /lab/profile, /lab/clean, /lab/recommend, /lab/generate and
-GET /lab/demo/{name}.
+"""Dataset Lab routes: POST /lab/profile, /lab/clean, /lab/recommend, /lab/generate,
+/lab/fidelity, /lab/bundle and GET /lab/demo/{name}.
 
 Uploads are parsed in memory and never written to disk, logs or metrics. Error messages say
 what is wrong without echoing column names or values. The only metric is a request counter whose
@@ -14,12 +14,13 @@ from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from prometheus_client import CollectorRegistry, Counter
 from starlette.concurrency import run_in_threadpool
 
 from synthguard.lab.cleaning import apply_cleaning, suggest_cleaning
 from synthguard.lab.demo_data import DEMO_DATASETS
+from synthguard.lab.fidelity import compare
 from synthguard.lab.generate import run_generation
 from synthguard.lab.health import health_score
 from synthguard.lab.imbalance import class_balance
@@ -27,11 +28,13 @@ from synthguard.lab.pii import detect_pii
 from synthguard.lab.presets import DEFAULT_PRESET, PRESETS, preset_table
 from synthguard.lab.profile import profile_dataframe
 from synthguard.lab.recommend import recommend_engine, sensitive_columns
+from synthguard.lab.report import attach_outputs, build_bundle, sha256
 from synthguard.lab.target import detect_leakage, suggest_targets
 from synthguard.serving.custom_synth import MAX_COLS, MAX_ROWS, MAX_UPLOAD_BYTES, MIN_ROWS
 
 SAMPLE_ROWS = 10
-ENDPOINTS = ("profile", "clean", "demo", "recommend", "generate")
+ENDPOINTS = ("profile", "clean", "demo", "recommend", "generate", "fidelity", "bundle")
+BUNDLE_NAME = "synthguard_bundle.zip"
 
 
 def parse_upload(raw: bytes) -> pd.DataFrame:
@@ -203,12 +206,14 @@ def build_router(
     ):
         """Generate 3 fixed-seed candidates for the preset, audit each against a real hold-out,
         apply the privacy and utility gates, rank only privacy-passing candidates and return
-        the verdict (APPROVED / APPROVED_WITH_WARNINGS / REJECTED) with reasons and fixes."""
+        the verdict (APPROVED / APPROVED_WITH_WARNINGS / REJECTED) with reasons and fixes.
+        Also returns fidelity (binned, no rows), the plain-language explanation, provenance and
+        the HTML report."""
         raw = await file.read()
 
         def run() -> dict[str, Any]:
             df = parse_upload(raw)
-            return run_generation(
+            result = run_generation(
                 df,
                 _target_or_none(df, target),
                 capabilities(),
@@ -216,8 +221,56 @@ def build_router(
                 n_rows=n_rows,
                 balance=balance.strip() if balance and balance.strip() else None,
             )
+            return attach_outputs(result, df, raw)
 
         return await run_in_threadpool(counted, "generate", run)
+
+    @router.post("/fidelity")
+    async def lab_fidelity(
+        real: UploadFile = File(...),  # noqa: B008
+        synthetic: UploadFile = File(...),  # noqa: B008
+        target: str | None = Form(None),
+    ):
+        """Real-vs-synthetic fidelity: per-column KS / TVD with binned histograms, the
+        correlation-difference matrix, class distribution and worst columns. No rows."""
+        raw_real, raw_synth = await real.read(), await synthetic.read()
+
+        def run() -> dict[str, Any]:
+            df, synth = parse_upload(raw_real), parse_upload(raw_synth)
+            if set(synth.columns) != set(df.columns):
+                raise HTTPException(422, "The two tables must have the same columns.")
+            return compare(df, synth, _target_or_none(df, target))
+
+        return await run_in_threadpool(counted, "fidelity", run)
+
+    @router.post("/bundle")
+    async def lab_bundle(
+        synthetic: UploadFile = File(...),  # noqa: B008
+        report_html: str = Form(...),
+        provenance: str = Form(...),
+    ):
+        """Zip (built in memory) with synthetic_data.csv, report.html and provenance.json.
+        The synthetic file must match the output hash recorded in the provenance."""
+        raw = await synthetic.read()
+
+        def run() -> bytes:
+            try:
+                prov = json.loads(provenance)
+            except json.JSONDecodeError as exc:
+                raise HTTPException(422, "provenance must be valid JSON.") from exc
+            expected = (prov.get("output") or {}).get("sha256") if isinstance(prov, dict) else None
+            if not expected or sha256(raw) != expected:
+                raise HTTPException(
+                    422, "The synthetic file does not match the provenance output hash."
+                )
+            return build_bundle(raw.decode("utf-8"), report_html, prov)
+
+        data = counted("bundle", run)
+        return Response(
+            data,
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{BUNDLE_NAME}"'},
+        )
 
     @router.get("/demo/{name}")
     def lab_demo(name: str):

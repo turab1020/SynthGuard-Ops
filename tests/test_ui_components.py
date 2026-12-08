@@ -67,7 +67,7 @@ def test_stepper_marks_done_active_open_and_locked():
     assert out.count('class="sg-step done"') == 1
     assert out.count('class="sg-step active"') == 1
     assert out.count('class="sg-step open"') == 1
-    assert out.count('class="sg-step "') == 1
+    assert out.count('class="sg-step "') == 2  # steps 4 and 5 are still locked
     for name in ("Upload", "Profile &amp; Clean", "Configure", "Generate &amp; Audit"):
         assert name in out
 
@@ -198,7 +198,7 @@ def test_public_url_for_links(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "module", ["predictor", "csv_studio", "dataset_lab", "monitor", "generator"]
+    "module", ["predictor", "csv_studio", "dataset_lab", "monitor", "generator", "compare"]
 )
 def test_views_expose_render(module):
     pytest.importorskip("streamlit")
@@ -321,3 +321,93 @@ def test_distribution_chart_bins_dates_as_dates():
     assert len({r["bucket"] for r in rows}) == 12
     assert rows[0]["bucket"] == "2022-01-01"
     assert charts._as_dates(real["c"]) is None and charts._as_dates(pd.Series([1, 2])) is None
+
+
+# ------------------------------------------------------------------ M3 compare & report
+def _reported(with_id: bool) -> dict:
+    from synthguard.lab.report import attach_outputs
+
+    result = _lab_result(with_id)
+    # the same table _lab_result generated from, rebuilt for the comparison
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    n = 300
+    tenure = rng.integers(1, 60, n)
+    df = pd.DataFrame(
+        {
+            "tenure": tenure,
+            "plan": rng.choice(["A", "B"], n),
+            "spend": np.round(rng.normal(50, 12, n), 2),
+            "churn": np.where(rng.random(n) < 1 / (1 + np.exp(0.08 * tenure - 2)), "Y", "N"),
+        }
+    )
+    return attach_outputs(result, df, df.to_csv(index=False).encode())
+
+
+def test_stepper_has_compare_and_report_step():
+    assert lab_cards.STEPS[-1] == "Compare & Report" and len(lab_cards.STEPS) == 5
+    out = lab_cards.stepper(5, 5)
+    assert out.count('class="sg-step done"') == 4 and out.count('class="sg-step active"') == 1
+    assert "Compare &amp; Report" in out
+
+
+def test_compare_cards_render_fidelity_and_explained_verdict():
+    from components import compare_cards
+
+    out = _reported(with_id=False)
+    fid = out["fidelity"]
+    summary = compare_cards.fidelity_summary(fid)
+    assert "OVERALL" in summary and "columns compared" in summary
+    worst = compare_cards.worst_columns(fid)
+    assert worst.count("<tr>") == len(fid["worst_columns"]) + 1 and "sg-simbar" in worst
+    stats = compare_cards.column_stats(fid["columns"][0])
+    assert "MISSING REAL" in stats and "1 − " in stats
+    banner = compare_cards.explained_verdict(out["verdict"], out["explanation"], "Balanced")
+    assert "What this means" in banner and "Utility gate passed" in banner
+    assert "Mean absolute difference" in compare_cards.correlation_note(fid["correlation"])
+    assert "no correlations" in compare_cards.correlation_note(None)
+
+
+def test_compare_cards_tiers_escape_and_empty_cases():
+    from components import compare_cards
+
+    assert [compare_cards.tier(x) for x in (0.95, 0.85, 0.5, None)] == [
+        "pass", "warn", "fail", "info"]  # fmt: skip
+    fid = {"worst_columns": [{"column": "<b>x</b>", "metric": "tvd", "similarity": 0.4}]}
+    assert "&lt;b&gt;" in compare_cards.worst_columns(fid)
+    assert "No columns" in compare_cards.worst_columns({"worst_columns": []})
+    out = _reported(with_id=True)
+    assert out["fidelity"] is None
+    banner = compare_cards.explained_verdict(out["verdict"], out["explanation"], "Balanced")
+    assert "REJECTED" in banner and "Because privacy failed" in banner
+    assert "&lt;b&gt;U1" not in banner and "<b>U1" not in banner
+
+
+def test_fidelity_charts_build_from_json_only():
+    pytest.importorskip("altair")
+    from components import charts
+
+    fid = _reported(with_id=False)["fidelity"]
+    col = fid["columns"][0]
+    spec = charts.histogram_chart(col["histogram"], col["column"]).to_dict()
+    rows = next(iter(spec["datasets"].values()))
+    assert len(rows) == 2 * len(col["histogram"]["labels"])
+    assert {r["source"] for r in rows} == {"Real", "Synthetic"}
+    heat = charts.correlation_heatmap(fid["correlation"]).to_dict()
+    cells = next(iter(heat["datasets"].values()))
+    assert len(cells) == len(fid["correlation"]["columns"]) ** 2
+    assert heat["config"]["font"] == "JetBrains Mono"
+    cls = charts.histogram_chart(fid["class_distribution"], "churn", height=220).to_dict()
+    assert cls["height"] == 220
+
+
+def test_compare_view_needs_a_current_result():
+    pytest.importorskip("streamlit")
+    pytest.importorskip("requests")
+    view = importlib.import_module("views.compare")
+    gen = importlib.import_module("views.generation")
+    assert set(view.KEYS) == {"cmp_fidelity", "cmp_bundle", "cmp_error"}
+    assert callable(gen.current_result)
+    key = view._run_key({"provenance": {"output": {"sha256": "ab"}, "created_utc": "t"}})
+    assert key == "ab:t"
