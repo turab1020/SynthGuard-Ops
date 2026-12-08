@@ -25,7 +25,7 @@ from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, StandardScaler
 
 MIN_ROWS = 20
 MAX_ROWS = 5000
-MAX_COLS = 30
+MAX_COLS = 100
 MIN_EPSILON = 0.1
 MAX_EPSILON = 50.0
 MISSING_TOKEN = "Unknown"

@@ -67,7 +67,7 @@ def test_capabilities_always_includes_copula(client, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert "copula" in body["engines"]
-    assert body["min_rows"] == 20 and body["max_rows"] == 5000 and body["max_columns"] == 30
+    assert body["min_rows"] == 20 and body["max_rows"] == 5000 and body["max_columns"] == 100
 
     monkeypatch.setattr(service, "sdv_available", lambda: False)
     monkeypatch.setattr(service, "snsynth_available", lambda: False)
@@ -125,7 +125,7 @@ def test_synthesize_rejects_too_small_too_wide_or_invalid_csv(client):
     )
     assert r_small.status_code in (400, 422)
 
-    wide_df = pd.DataFrame(np.ones((25, 35)), columns=[f"c{i}" for i in range(35)])
+    wide_df = pd.DataFrame(np.ones((25, 105)), columns=[f"c{i}" for i in range(105)])
     r_wide = client.post(
         "/synthesize",
         files={"file": ("wide.csv", wide_df.to_csv(index=False).encode("utf-8"), "text/csv")},
