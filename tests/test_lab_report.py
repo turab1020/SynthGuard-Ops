@@ -118,7 +118,7 @@ def test_numeric_histogram_hides_extremes():
     real = pd.Series(np.r_[np.arange(1000) / 10, [987654.321]], name="income")
     out = fidelity.column_fidelity(real, real, "numeric")
     text = json.dumps(out)
-    assert "987654" not in text and "9.88e+05" not in text
+    assert "987654" not in text and "9.88e+05" not in text and "988k" not in text
     assert out["histogram"]["labels"][-1].startswith("≥")
 
 

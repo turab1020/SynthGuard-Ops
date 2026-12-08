@@ -57,7 +57,9 @@ def _explorer(fid: dict) -> None:
         st.html(label("Real vs synthetic explorer", "BINNED SHARES · NO ROWS"))
         names = [c["column"] for c in columns]
         worst = fid["worst_columns"][0]["column"] if fid["worst_columns"] else names[0]
-        name = st.selectbox("Column", options=names, index=names.index(worst), key="cmp_column")
+        name = st.selectbox(
+            "Column to explore", options=names, index=names.index(worst), key="cmp_column"
+        )
         col = next(c for c in columns if c["column"] == name)
         st.html(compare_cards.column_stats(col))
         if col.get("histogram"):

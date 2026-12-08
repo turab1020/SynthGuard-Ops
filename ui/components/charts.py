@@ -198,8 +198,16 @@ def correlation_heatmap(corr: dict) -> alt.Chart:
         for i, a in enumerate(cols)
         for j, b in enumerate(cols)
     ]
-    size = max(220, min(520, 34 * len(cols)))
-    axis = {"labelColor": CREAM, "labelLimit": 140, "title": None, "domain": False, "ticks": False}
+    size = max(240, min(480, 44 * len(cols)))
+    axis = {
+        "labelColor": CREAM,
+        "labelLimit": 140,
+        "title": None,
+        "domain": False,
+        "ticks": False,
+        "labelOverlap": False,
+        "labelFontSize": 10,
+    }
     base = alt.Chart(pd.DataFrame(rows)).encode(
         x=alt.X("a:N", sort=cols, axis=alt.Axis(labelAngle=-40, **axis)),
         y=alt.Y("b:N", sort=cols, axis=alt.Axis(**axis)),

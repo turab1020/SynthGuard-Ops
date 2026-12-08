@@ -42,6 +42,9 @@ def _as_days(s: pd.Series) -> pd.Series:
 def _fmt_edge(x: float, kind: str) -> str:
     if kind == DATETIME:
         return f"{pd.Timestamp(int(round(x)), unit='D'):%Y-%m-%d}"
+    for scale, suffix in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(x) >= scale:
+            return f"{x / scale:.3g}{suffix}"
     return f"{x:.3g}"
 
 
