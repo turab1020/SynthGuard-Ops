@@ -15,7 +15,7 @@ import pytest
 UI = Path(__file__).resolve().parents[1] / "ui"
 sys.path.insert(0, str(UI))
 
-from components import html, theme  # noqa: E402
+from components import html, lab_cards, theme  # noqa: E402
 from components.sample_data import build_sample_dataset  # noqa: E402
 
 
@@ -52,6 +52,84 @@ def test_commit_sync_status(monkeypatch, api, ui_env, expected):
     monkeypatch.delenv("GIT_COMMIT", raising=False)
     monkeypatch.setenv("RENDER_GIT_COMMIT", ui_env)
     assert html.commit_sync_status(api) == expected
+
+
+def test_ring_caption_and_color_for_health():
+    out = html.ring(0.526, caption="health score", color="#F29B91")
+    assert "<b>52.6</b><small>health score</small>" in out
+    data = base64.b64decode(out.split("base64,")[1].split('"')[0]).decode()
+    assert 'stroke="#F29B91"' in data
+    assert 'alt="confidence 50.0%"' in html.ring(0.5)  # default unchanged
+
+
+def test_stepper_marks_done_active_open_and_locked():
+    out = lab_cards.stepper(active=2, reached=3)
+    assert out.count('class="sg-step done"') == 1
+    assert out.count('class="sg-step active"') == 1
+    assert out.count('class="sg-step open"') == 1
+    assert out.count('class="sg-step "') == 1
+    for name in ("Upload", "Profile &amp; Clean", "Configure", "Generate &amp; Audit"):
+        assert name in out
+
+
+def test_health_card_before_after_and_colors():
+    health = {
+        "score": 52.6,
+        "grade": "poor",
+        "breakdown": {
+            "identifiers": {"penalty": 15.0},
+            "outliers": {"penalty": 11.1},
+            "missing": {"penalty": 0},
+        },
+    }
+    after = {"score": 88.4, "grade": "good", "breakdown": {"outliers": {"penalty": 11.6}}}
+    first = lab_cards.health_card(health)
+    assert "IDENTIFIERS" in first and "MISSING" not in first and ">poor<" in first
+    both = lab_cards.health_card(health, after)
+    assert "before 52.6" in both and "after 88.4" in both
+    assert lab_cards.health_color(90) == theme.GREEN_ACCENT
+    assert lab_cards.health_color(70) == lab_cards.AMBER
+    assert lab_cards.health_color(10) == theme.RED_ACCENT
+
+
+def test_lab_cards_escape_user_text():
+    issues = [
+        {"severity": "high", "column": "<b>x</b>", "message": "m<script>", "suggested_fix": None}
+    ]
+    out = lab_cards.issues_list(issues)
+    assert "<script>" not in out and "&lt;b&gt;x&lt;/b&gt;" in out
+    pii = [
+        {
+            "column": "<i>e</i>",
+            "kind": "email",
+            "confidence": 1.0,
+            "matching_rows": 3,
+            "recommendation": "drop",
+        }
+    ]
+    assert "&lt;i&gt;" in lab_cards.pii_card(pii) and "never the values" in lab_cards.pii_card(pii)
+    assert "No personal data" in lab_cards.pii_card([])
+    leak = [{"column": "c", "metric": "roc_auc", "score": 0.99, "message": "m"}]
+    imb = {"applicable": True, "minority_share": 0.1, "minority_label": "Yes", "imbalanced": True}
+    warn = lab_cards.target_warnings_card("t", imb, leak)
+    assert "LEAK" in warn and "10.0%" in warn and "below 20%" in warn
+    assert "No leakage" in lab_cards.target_warnings_card(None, None, [])
+
+
+def test_action_labels_and_change_log():
+    acts = [
+        {"type": "drop_column", "column": "id", "reason": "identifier column"},
+        {"type": "drop_duplicates", "column": None, "reason": "3 duplicate rows"},
+        {"type": "impute", "column": "age", "strategy": "median", "reason": "5 missing"},
+        {"type": "clip_outliers", "column": "v", "reason": "2 outliers"},
+        {"type": "standardize_categories", "column": "city", "reason": "spellings"},
+    ]
+    labels = [lab_cards.action_label(a) for a in acts]
+    assert labels[0] == "Drop column · id — identifier column"
+    assert labels[1] == "Drop duplicate rows — 3 duplicate rows"
+    assert "Fill missing (median) · age" in labels[2]
+    log = [{"type": "drop_duplicates", "column": None, "message": "Removed 3 duplicate rows."}]
+    assert "all rows" in lab_cards.change_log(log) and "No changes" in lab_cards.change_log([])
 
 
 def test_privacy_gate_limits_prefers_the_api_and_falls_back():
@@ -109,7 +187,19 @@ def test_charts_build_valid_specs():
         assert chart.to_dict()["config"]["font"] == "JetBrains Mono"
 
 
-@pytest.mark.parametrize("module", ["predictor", "csv_studio", "monitor", "generator"])
+def test_public_url_for_links(monkeypatch):
+    pytest.importorskip("streamlit")
+    from components import layout
+
+    monkeypatch.delenv("SYNTHGUARD_PUBLIC_API_URL", raising=False)
+    assert layout.public_url("http://lab-api:8000/") == "http://lab-api:8000"
+    monkeypatch.setenv("SYNTHGUARD_PUBLIC_API_URL", "http://localhost:8000/")
+    assert layout.public_url("http://lab-api:8000") == "http://localhost:8000"
+
+
+@pytest.mark.parametrize(
+    "module", ["predictor", "csv_studio", "dataset_lab", "monitor", "generator"]
+)
 def test_views_expose_render(module):
     pytest.importorskip("streamlit")
     pytest.importorskip("requests")

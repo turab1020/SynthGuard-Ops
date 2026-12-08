@@ -1,4 +1,10 @@
-"""Tab 2 · Custom CSV Synthesizer: upload or sample CSV -> synthesize -> privacy/utility audit."""
+"""Tab 2 · CSV Studio, a guided stepper:
+1 Upload -> 2 Profile & Clean -> 3 Configure -> 4 Generate & Audit.
+
+Session state: `studio_step` / `studio_reached` drive the stepper; `studio_original` keeps the
+uploaded file for Undo; `custom_csv_bytes` / `custom_csv_name` / `custom_real_df` hold the
+active (possibly cleaned) table that steps 3-4 synthesize; `cfg_*` keep step-3 choices.
+"""
 
 from __future__ import annotations
 
@@ -9,19 +15,58 @@ from pathlib import Path
 import pandas as pd
 import requests
 import streamlit as st
+from components import lab_cards
 from components.charts import distribution_chart, dp_tradeoff_chart
 from components.connection import get_api
 from components.html import label
 from components.sample_data import build_sample_dataset
 from components.theme import ENGINE_LABELS, privacy_gate_limits
 
+from views import dataset_lab
 
-def render(base: str, caps: dict, engines_avail: list[str]) -> None:
-    """Draw the CSV studio; the upload and last result live in st.session_state["custom_*"]."""
+SS = st.session_state
+NO_TARGET = "(None — unsupervised fidelity & MIA only)"
+LAB_KEYS = ("lab_profile", "lab_profile_key", "lab_error", "lab_preview", "lab_applied")
+
+
+def _goto(step: int) -> None:
+    SS["studio_step"] = step
+    SS["studio_reached"] = max(SS.get("studio_reached", 1), step)
+
+
+def _load(raw: bytes, name: str, df: pd.DataFrame, advance: bool = False) -> None:
+    """Make a new table the original and the active dataset; reset later steps."""
+    SS["studio_original"] = {"bytes": raw, "name": name, "df": df}
+    SS["custom_csv_bytes"], SS["custom_csv_name"], SS["custom_real_df"] = raw, name, df
+    for key in (*LAB_KEYS, "custom_synth_result", "studio_target", "cfg_target"):
+        SS.pop(key, None)
+    SS["studio_reached"] = 2
+    if advance:
+        _goto(2)
+
+
+def _nav(step: int, can_continue: bool = True) -> None:
+    back_col, _, next_col = st.columns([1, 2, 1])
+    if step > 1 and back_col.button("← Back", key=f"studio_back_{step}", width="stretch"):
+        _goto(step - 1)
+        st.rerun()
+    if step < 4 and next_col.button(
+        f"Continue → {lab_cards.STEPS[step]}",
+        key=f"studio_next_{step}",
+        type="primary",
+        width="stretch",
+        disabled=not can_continue,
+    ):
+        _goto(step + 1)
+        st.rerun()
+
+
+def _step_upload(base: str, caps: dict, engines_avail: list[str]) -> None:
     max_r = int(caps.get("max_rows", 5000))
     max_c = int(caps.get("max_columns", 100))
     min_r = int(caps.get("min_rows", 20))
     tvae_on = "tvae" in engines_avail
+    demos = (caps.get("lab") or {}).get("demo_datasets", [])
 
     with st.container(key="card_synth_upload"):
         mode_badge = (
@@ -36,58 +81,80 @@ def render(base: str, caps: dict, engines_avail: list[str]) -> None:
             )
         )
         st.html(f'<div style="margin:6px 0 8px">{mode_badge}</div>')
-        if not tvae_on:
-            st.html(
-                '<div class="sg-note">Running in the 512 MB cloud container: both '
-                "<b>Gaussian Copula</b> and <b>DP-Gaussian Copula (formal ε-DP)</b> run live "
-                "under 50 MB RAM. Run locally with <code>sdv</code>/<code>torch</code> installed "
-                "to also unlock deep <b>TVAE</b>.</div>"
-            )
+        st.html(f'<div class="sg-note">{lab_cards.IN_MEMORY_NOTE}</div>')
 
         up_col, sample_col = st.columns([3, 1], vertical_alignment="bottom")
         uploaded = up_col.file_uploader("Upload any tabular CSV", type=["csv"])
         load_sample = sample_col.button("Load Sample Dataset", width="stretch")
+        if demos:
+            d_col, b_col = st.columns([3, 1], vertical_alignment="bottom")
+            demo = d_col.selectbox("Or start from a seeded demo dataset (fully synthetic)", demos)
+            if b_col.button("Load demo dataset", type="primary", width="stretch"):
+                try:
+                    with st.spinner("Generating the demo dataset …"):
+                        body = get_api(base).lab_demo(demo)
+                    raw = body["csv_content"].encode()
+                    _load(raw, body["filename"], pd.read_csv(io.BytesIO(raw)), advance=True)
+                    st.rerun()
+                except requests.RequestException as exc:
+                    st.error(f"Could not load the demo dataset: {exc}")
 
         if load_sample:
             sample_df = build_sample_dataset()
             buf = sample_df.to_csv(index=False).encode("utf-8")
-            st.session_state["custom_csv_bytes"] = buf
-            st.session_state["custom_csv_name"] = "sample_customer_churn.csv"
-            st.session_state["custom_real_df"] = sample_df
-            st.session_state.pop("custom_synth_result", None)
+            _load(buf, "sample_customer_churn.csv", sample_df)
         elif uploaded is not None:
             raw_bytes = uploaded.getvalue()
-            prev_sig = st.session_state.get("custom_upload_sig")
             curr_sig = (uploaded.name, len(raw_bytes))
-            if curr_sig != prev_sig:
+            if curr_sig != SS.get("custom_upload_sig"):
                 try:
                     parsed_df = pd.read_csv(io.BytesIO(raw_bytes))
-                    st.session_state["custom_csv_bytes"] = raw_bytes
-                    st.session_state["custom_csv_name"] = uploaded.name
-                    st.session_state["custom_real_df"] = parsed_df
-                    st.session_state["custom_upload_sig"] = curr_sig
-                    st.session_state.pop("custom_synth_result", None)
-                except Exception as exc:
-                    st.error(f"Could not parse CSV file: {exc}")
+                    _load(raw_bytes, uploaded.name, parsed_df)
+                    SS["custom_upload_sig"] = curr_sig
+                except Exception:
+                    st.error("Could not parse the file as CSV.")
 
-        active_df = st.session_state.get("custom_real_df")
-        active_name = st.session_state.get("custom_csv_name")
-        target_options = ["(None — unsupervised fidelity & MIA only)"]
-        default_target_idx = 0
-        if active_df is not None:
-            col_names = [str(c) for c in active_df.columns]
-            target_options.extend(col_names)
-            if "churned" in col_names:
-                default_target_idx = target_options.index("churned")
-            elif len(target_options) > 1:
-                default_target_idx = len(target_options) - 1
+        original = SS.get("studio_original")
+        if original is not None:
+            st.html(
+                f'<div class="sg-foot"><span>Loaded: {escape(str(original["name"]))}</span>'
+                f"<span>{len(original['df']):,} rows × {original['df'].shape[1]} columns</span>"
+                "</div>"
+            )
+    _nav(1, can_continue="studio_original" in SS)
 
+
+def _step_configure(engines_avail: list[str]) -> None:
+    active_df = SS.get("custom_real_df")
+    if active_df is None:
+        st.html('<div class="sg-card empty">LOAD A DATASET IN STEP 1 FIRST</div>')
+        _nav(3, can_continue=False)
+        return
+    target_options = [NO_TARGET] + [str(c) for c in active_df.columns]
+    if "cfg_target" in SS:
+        wanted = SS["cfg_target"]
+    elif "studio_target" in SS:
+        wanted = SS["studio_target"]
+    elif SS.get("lab_profile"):
+        wanted = SS["lab_profile"].get("target")
+    else:
+        wanted = "churned" if "churned" in target_options else target_options[-1]
+    target_idx = target_options.index(wanted) if wanted in target_options else 0
+    default_eng = "dp_copula" if "dp_copula" in engines_avail else engines_avail[0]
+    engine_now = SS.get("cfg_engine", default_eng)
+
+    with st.container(key="card_synth_config"):
+        st.html(
+            label(
+                "Generation settings",
+                f"{escape(str(SS.get('custom_csv_name')))} · {len(active_df):,} ROWS",
+            )
+        )
         c_eng, c_eps, c_tgt = st.columns([1.4, 1.1, 1.2])
-        default_eng_idx = engines_avail.index("dp_copula") if "dp_copula" in engines_avail else 0
         engine_choice = c_eng.selectbox(
             "Synthesis engine",
             options=engines_avail,
-            index=default_eng_idx,
+            index=engines_avail.index(engine_now) if engine_now in engines_avail else 0,
             format_func=lambda e: ENGINE_LABELS.get(e, e.upper()),
         )
         is_dp_engine = engine_choice in {"dp_copula", "dp_ctgan"}
@@ -95,7 +162,7 @@ def render(base: str, caps: dict, engines_avail: list[str]) -> None:
             "Privacy budget (ε)",
             min_value=1.0,
             max_value=10.0,
-            value=3.0,
+            value=float(SS.get("cfg_epsilon", 3.0)),
             step=0.5,
             disabled=not is_dp_engine,
             help=(
@@ -104,28 +171,39 @@ def render(base: str, caps: dict, engines_avail: list[str]) -> None:
             ),
         )
         target_choice = c_tgt.selectbox(
-            "Select Target Column (TSTR Utility)",
-            options=target_options,
-            index=default_target_idx,
+            "Select Target Column (TSTR Utility)", options=target_options, index=target_idx
         )
-        selected_target = None if target_choice.startswith("(None") else target_choice
-
-        r_col, btn_col = st.columns([2.2, 1], vertical_alignment="bottom")
-        n_synth = r_col.slider("Synthetic rows to generate", 50, 2000, 500, step=50)
-        run_synth = btn_col.button(
-            "Generate & Audit Synthetic Data",
-            type="primary",
-            width="stretch",
-            disabled="custom_csv_bytes" not in st.session_state,
+        n_synth = st.slider(
+            "Synthetic rows to generate", 50, 2000, int(SS.get("cfg_rows", 500)), step=50
         )
+    SS["cfg_engine"], SS["cfg_epsilon"], SS["cfg_rows"] = engine_choice, epsilon_val, n_synth
+    SS["cfg_target"] = None if target_choice == NO_TARGET else target_choice
+    _nav(3)
 
-        if active_df is not None:
-            st.html(
-                f'<div class="sg-foot"><span>Loaded: {escape(str(active_name))}</span>'
-                f"<span>{len(active_df):,} rows × {active_df.shape[1]} columns</span></div>"
-            )
 
-    if run_synth and "custom_csv_bytes" in st.session_state:
+def _step_generate(base: str, caps: dict) -> None:
+    if "custom_csv_bytes" not in SS:
+        st.html('<div class="sg-card empty">LOAD A DATASET IN STEP 1 FIRST</div>')
+        _nav(4)
+        return
+    engine_choice = SS.get("cfg_engine", "dp_copula")
+    epsilon_val = float(SS.get("cfg_epsilon", 3.0))
+    n_synth = int(SS.get("cfg_rows", 500))
+    selected_target = SS.get("cfg_target")
+    is_dp_engine = engine_choice in {"dp_copula", "dp_ctgan"}
+    eps_txt = f"ε = {epsilon_val:.1f}" if is_dp_engine else "—"
+    with st.container(key="card_synth_run"):
+        st.html(
+            label("Generate & audit", escape(str(SS.get("custom_csv_name"))))
+            + '<div class="sg-chips">'
+            f"<span><small>ENGINE</small>{escape(engine_choice.upper())}</span>"
+            f"<span><small>DP BUDGET</small>{eps_txt}</span>"
+            f"<span><small>ROWS</small>{n_synth:,}</span>"
+            f"<span><small>TARGET</small>{escape(str(selected_target or 'none'))}</span></div>"
+        )
+        run_synth = st.button("Generate & Audit Synthetic Data", type="primary", width="stretch")
+
+    if run_synth:
         try:
             spinner_msg = (
                 f"Synthesizing with {engine_choice.upper()} (ε={epsilon_val:.1f}) & computing "
@@ -135,24 +213,28 @@ def render(base: str, caps: dict, engines_avail: list[str]) -> None:
             )
             with st.spinner(spinner_msg):
                 synth_out = get_api(base).synthesize_csv(
-                    file_bytes=st.session_state["custom_csv_bytes"],
-                    filename=st.session_state["custom_csv_name"],
+                    file_bytes=SS["custom_csv_bytes"],
+                    filename=SS["custom_csv_name"],
                     n_rows=n_synth,
                     engine=engine_choice,
                     epsilon=epsilon_val,
                     target_col=selected_target,
                 )
-            st.session_state["custom_synth_result"] = synth_out
+            SS["custom_synth_result"] = synth_out
         except ValueError as exc:
             st.error(f"Dataset validation error: {exc}")
         except requests.RequestException as exc:
             st.error(f"Synthesis request failed: {exc}")
+    _results(caps)
+    _nav(4)
 
+
+def _results(caps: dict) -> None:
     synth_res = st.session_state.get("custom_synth_result")
     if not synth_res:
         st.html(
-            '<div class="sg-card empty">NO SYNTHETIC TABLE YET · click LOAD SAMPLE DATASET '
-            "(or upload a CSV), pick an engine/ε budget, and press GENERATE &amp; AUDIT</div>"
+            '<div class="sg-card empty">NO SYNTHETIC TABLE YET · press GENERATE &amp; AUDIT '
+            "to synthesize the dataset with the settings above</div>"
         )
     else:
         audit = synth_res["audit"]
@@ -266,3 +348,19 @@ def render(base: str, caps: dict, engines_avail: list[str]) -> None:
                         distribution_chart(real_ref_df, synth_full_df, selected_col),
                         width="stretch",
                     )
+
+
+def render(base: str, caps: dict, engines_avail: list[str]) -> None:
+    """Draw the stepper and the current step."""
+    step = int(SS.get("studio_step", 1))
+    reached = int(SS.get("studio_reached", 2 if "studio_original" in SS else 1))
+    st.html(lab_cards.stepper(step, reached))
+    if step == 1:
+        _step_upload(base, caps, engines_avail)
+    elif step == 2:
+        dataset_lab.render(base, caps)
+        _nav(2, can_continue="studio_original" in SS and not SS.get("lab_error"))
+    elif step == 3:
+        _step_configure(engines_avail)
+    else:
+        _step_generate(base, caps)

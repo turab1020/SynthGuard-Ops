@@ -11,6 +11,13 @@ from components.html import commit_sync_status, label, svg_img
 from components.theme import ARROW, DEFAULT_ENGINES, LOGO, STORAGE_LABELS
 
 
+def public_url(base: str) -> str:
+    """Base URL for links the browser opens. Inside docker compose the UI reaches the API by
+    service name (http://lab-api:8000), which a browser cannot; SYNTHGUARD_PUBLIC_API_URL fixes
+    the links without changing where the UI sends requests."""
+    return (os.environ.get("SYNTHGUARD_PUBLIC_API_URL") or base).strip().rstrip("/")
+
+
 def topbar(base: str, health: dict | None) -> None:
     """Dataset profile, model version, storage backend, commit sync, MLflow & API links."""
     up = health is not None
@@ -30,7 +37,7 @@ def topbar(base: str, health: dict | None) -> None:
     cells = "".join(
         f'<div class="sg-stat"><small>{k}</small><b>{v}</b></div>' for k, v in stats_cells
     )
-    b = escape(base, quote=True)
+    b = escape(public_url(base), quote=True)
     arrow = svg_img(ARROW, 10)
     mlflow_url = os.environ.get("MLFLOW_UI_URL", "").strip()
     mlflow_btn = (
@@ -67,7 +74,8 @@ def sidebar_status(base: str, health: dict, caps: dict) -> None:
     status_lines.append(f"**Synth engines:** `{', '.join(engines_avail)}`")
     st.sidebar.markdown("  \n".join(status_lines))
     mlflow_env_url = os.environ.get("MLFLOW_UI_URL", "").strip()
-    links_md = f"[API docs]({base}/docs) · [metrics]({base}/metrics)"
+    link = public_url(base)
+    links_md = f"[API docs]({link}/docs) · [metrics]({link}/metrics)"
     if mlflow_env_url:
         links_md += f" · [MLflow]({mlflow_env_url})"
     st.sidebar.markdown(links_md)

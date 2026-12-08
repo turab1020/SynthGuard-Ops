@@ -36,21 +36,23 @@ def commit_sync_status(api_commit: str | None) -> str:
     return "LOCAL DEV"
 
 
-def ring(fraction: float, size: int = 146) -> str:
-    """Circular gauge for the confidence: SVG arcs, number overlaid in HTML (web font)."""
+def ring(fraction: float, size: int = 146, caption: str = "% confident", color: str = "") -> str:
+    """Circular gauge (confidence, health score): SVG arcs, number overlaid in HTML."""
     r = size / 2 - 10
     c = 2 * math.pi * r
+    stroke = color or STEEL_LIGHT
+    alt_label = "confidence" if caption == "% confident" else caption
     arcs = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}">'
         f'<circle cx="{size / 2}" cy="{size / 2}" r="{r}" fill="none" stroke="{LINE}" '
         f'stroke-width="8"/>'
-        f'<circle cx="{size / 2}" cy="{size / 2}" r="{r}" fill="none" stroke="{STEEL_LIGHT}" '
+        f'<circle cx="{size / 2}" cy="{size / 2}" r="{r}" fill="none" stroke="{stroke}" '
         f'stroke-width="8" stroke-dasharray="{c * fraction:.1f} {c:.1f}" '
         f'transform="rotate(-90 {size / 2} {size / 2})"/></svg>'
     )
     return (
         f'<div class="sg-ring-box" style="width:{size}px;height:{size}px">'
-        f"{svg_img(arcs, size, f'confidence {fraction:.1%}')}"
-        f'<div class="sg-ring-text"><b>{fraction * 100:.1f}</b><small>% confident</small></div>'
+        f"{svg_img(arcs, size, f'{alt_label} {fraction:.1%}')}"
+        f'<div class="sg-ring-text"><b>{fraction * 100:.1f}</b><small>{caption}</small></div>'
         "</div>"
     )

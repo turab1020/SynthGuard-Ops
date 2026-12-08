@@ -10,7 +10,7 @@ linkColor = "#8FA3C8"
 borderColor = "#34343A"
 showWidgetBorder = true
 baseRadius = "4px"
-font = "JetBrains Mono:https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap, monospace"
+font = "JetBrains Mono, monospace"
 headingFont = "JetBrains Mono, monospace"
 codeFont = "JetBrains Mono, monospace"
 codeTextColor = "#F1F0E1"
@@ -18,9 +18,34 @@ codeBackgroundColor = "#2A2A2E"
 baseFontSize = 14
 chartCategoricalColors = ["#F1F0E1", "#7E93B9", "#B0B0A6", "#506385"]
 
+# JetBrains Mono (SIL OFL, ui/static/fonts/OFL.txt) is bundled and served by Streamlit itself,
+# so the UI needs no Google Fonts / CDN request and works offline.
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/fonts/JetBrainsMono-Regular.woff2"
+weight = 400
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/fonts/JetBrainsMono-Medium.woff2"
+weight = 500
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/fonts/JetBrainsMono-Bold.woff2"
+weight = 700
+
 [theme.sidebar]
 backgroundColor = "#16161B"
 secondaryBackgroundColor = "#1E1E20"
 
 [client]
 toolbarMode = "viewer"
+
+[server]
+enableStaticServing = true
+maxUploadSize = 10  # MB, same limit as the API
+
+[browser]
+# No usage statistics: the UI makes no requests outside the app (offline demo).
+gatherUsageStats = false

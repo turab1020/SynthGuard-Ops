@@ -6,6 +6,7 @@ imports the model, pandera or the training code, and it always matches the deplo
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ DEFAULT_API = "https://synthguard-ops.onrender.com"
 WAKE_TIMEOUT = 180  # seconds; a sleeping free Render instance takes about a minute to start
 TIMEOUT = 30
 SYNTH_TIMEOUT = 180
+LAB_TIMEOUT = 60
 
 
 def api_url() -> str:
@@ -183,6 +185,44 @@ class Api:
             return r.json()
 
         return self._with_wake_retry(_post, timeout=timeout, pause=pause)
+
+    def _post_csv(self, path: str, file_bytes: bytes, filename: str, data: dict) -> dict:
+        """POST a CSV as multipart; 4xx errors become ValueError with the API's message."""
+        r = self.http.post(
+            f"{self.base}{path}",
+            files={"file": (filename, file_bytes, "text/csv")},
+            data=data,
+            timeout=LAB_TIMEOUT,
+        )
+        if 400 <= r.status_code < 500:
+            try:
+                raise ValueError(_validation_message(r.json()))
+            except requests.JSONDecodeError:
+                raise ValueError(f"HTTP {r.status_code}") from None
+        r.raise_for_status()
+        return r.json()
+
+    def lab_profile(
+        self, file_bytes: bytes, filename: str = "dataset.csv", target: str | None = None
+    ) -> dict:
+        """POST /lab/profile: profile, health, PII, targets, imbalance, leakage, fixes."""
+        data = {"target": target} if target else {}
+        return self._post_csv("/lab/profile", file_bytes, filename, data)
+
+    def lab_clean(
+        self,
+        file_bytes: bytes,
+        actions: list[dict],
+        filename: str = "dataset.csv",
+        preview: bool = True,
+    ) -> dict:
+        """POST /lab/clean: change log + samples; with preview=False also the cleaned CSV."""
+        data = {"actions": json.dumps(actions), "preview": "true" if preview else "false"}
+        return self._post_csv("/lab/clean", file_bytes, filename, data)
+
+    def lab_demo(self, name: str) -> dict:
+        """GET /lab/demo/{name}: a seeded synthetic demo table as CSV text."""
+        return self._get(f"/lab/demo/{name}", timeout=LAB_TIMEOUT)
 
 
 def _validation_message(body: dict) -> str:
