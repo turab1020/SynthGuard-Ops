@@ -29,6 +29,12 @@ MAX_COLS = 100
 MIN_EPSILON = 0.1
 MAX_EPSILON = 50.0
 MISSING_TOKEN = "Unknown"
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+SYNTH_ENGINES = ("copula", "dp_copula", "tvae", "dp_ctgan")
+DP_ENGINES = frozenset({"dp_copula", "dp_ctgan"})
+# Quick-audit privacy gate used by /synthesize, the certificate and the UI (via /capabilities).
+QUICK_GATE_MAX_EXACT_MATCH = 0.01
+QUICK_GATE_MAX_MIA_AUC = 0.65
 
 
 def sdv_available() -> bool:
@@ -548,7 +554,11 @@ def compute_quick_audit(
     synth_rows = _row_tuples(synth_clean, numeric_cols, categorical_cols)
     exact_match = float(np.mean([r in real_set for r in synth_rows])) if synth_rows else 0.0
     mia_auc = _fast_distance_mia_auc(real_clean, synth_clean, numeric_cols, categorical_cols, seed)
-    privacy_gate = "passed" if (exact_match <= 0.01 and mia_auc <= 0.65) else "failed"
+    privacy_gate = (
+        "passed"
+        if (exact_match <= QUICK_GATE_MAX_EXACT_MATCH and mia_auc <= QUICK_GATE_MAX_MIA_AUC)
+        else "failed"
+    )
 
     fidelity_parts: list[float] = []
 
@@ -746,7 +756,8 @@ def build_compliance_certificate_html(
       <tr><th>Categorical Columns ({len(schema_summary.get("categorical_columns", []))})</th>
         <td>{cat_list}</td></tr>
       <tr><th>Gate Criteria</th>
-        <td>Exact Match Rate &le; 1.00% and Distance MIA AUC &le; 0.650</td></tr>
+        <td>Exact Match Rate &le; {QUICK_GATE_MAX_EXACT_MATCH * 100:.2f}% and
+        Distance MIA AUC &le; {QUICK_GATE_MAX_MIA_AUC:.3f}</td></tr>
     </table>
 
     <div class="foot">

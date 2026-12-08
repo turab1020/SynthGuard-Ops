@@ -116,6 +116,7 @@ def test_synthesize_dp_endpoint_returns_tstr_mia_curve_and_certificate(client):
     assert "credit_apps.csv" in cert
     assert "DP_COPULA" in cert
     assert "SHA-256 Digest" in cert
+    assert "Exact Match Rate &le; 1.00%" in cert and "MIA AUC &le; 0.650" in cert
 
 
 def test_fairness_metrics_and_model_audit_endpoint(client, model_dir):
