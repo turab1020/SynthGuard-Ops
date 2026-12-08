@@ -1,0 +1,14 @@
+{
+ "open_ui": 4.1,
+ "load_demo_to_profile": 0.6,
+ "apply_fixes": 0.5,
+ "to_configure": 0.5,
+ "generate_and_audit": 3.5,
+ "compare_and_report": 0.5,
+ "build_bundle": 0.5,
+ "download_bundle": 4.0,
+ "golden_path_total": 26.6,
+ "error_state": 0.5,
+ "generate_rejected": 4.6,
+ "compare_rejected": 0.5
+}
