@@ -70,7 +70,7 @@ def load_meta(base: str) -> tuple[dict, dict, dict, dict, dict]:
             "engines": ["copula", "dp_copula"],
             "min_rows": 20,
             "max_rows": 5000,
-            "max_columns": 30,
+            "max_columns": 100,
         }
     try:
         model_audit = api.get_model_audit(timeout=15)
@@ -610,7 +610,7 @@ with views[0]:
 # ------------------------------------------------------------------ Tab 2: Custom CSV Synthesizer
 with views[1]:
     max_r = int(caps.get("max_rows", 5000))
-    max_c = int(caps.get("max_columns", 30))
+    max_c = int(caps.get("max_columns", 100))
     min_r = int(caps.get("min_rows", 20))
     tvae_on = "tvae" in engines_avail
 
