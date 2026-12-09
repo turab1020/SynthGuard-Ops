@@ -21,7 +21,7 @@ st.html(f"<style>{(HERE / 'style.css').read_text()}</style>")
 from components.connection import load_meta  # noqa: E402
 from components.layout import hero, sidebar_status, topbar  # noqa: E402
 from components.theme import DEFAULT_ENGINES  # noqa: E402
-from views import csv_studio, generator, monitor, predictor  # noqa: E402
+from views import csv_studio, generator, ml_studio, monitor, predictor  # noqa: E402
 
 # ------------------------------------------------------------------ sidebar: which API
 base = st.sidebar.text_input("API URL", value=api_url()).rstrip("/")
@@ -45,7 +45,11 @@ tab_names = [
     "Income Predictor (Live MLOps Model)",
     "Custom CSV Synthesizer (Privacy & Audit Studio)",
     "Live MLOps & Drift Monitor",
-] + ([generator.TAB_NAME] if info.get("generate_enabled") else [])
+]
+if ml_studio.available(caps):
+    tab_names.append(ml_studio.TAB_NAME)
+if info.get("generate_enabled"):
+    tab_names.append(generator.TAB_NAME)
 tabs = st.tabs(tab_names)
 
 with tabs[0]:
@@ -60,6 +64,9 @@ with tabs[1]:
     csv_studio.render(base, caps, caps.get("engines", DEFAULT_ENGINES))
 with tabs[2]:
     monitor.render(base)
+if ml_studio.TAB_NAME in tab_names:
+    with tabs[tab_names.index(ml_studio.TAB_NAME)]:
+        ml_studio.render(base, caps)
 if generator.TAB_NAME in tab_names:
-    with tabs[3]:
+    with tabs[tab_names.index(generator.TAB_NAME)]:
         generator.render(base)
