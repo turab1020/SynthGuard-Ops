@@ -18,6 +18,7 @@ WAKE_TIMEOUT = 180  # seconds; a sleeping free Render instance takes about a min
 TIMEOUT = 30
 SYNTH_TIMEOUT = 180
 LAB_TIMEOUT = 60
+STUDIO_TIMEOUT = 300  # AutoML trains several models twice
 
 
 def api_url() -> str:
@@ -304,6 +305,66 @@ class Api:
     def lab_demo(self, name: str) -> dict:
         """GET /lab/demo/{name}: a seeded synthetic demo table as CSV text."""
         return self._get(f"/lab/demo/{name}", timeout=LAB_TIMEOUT)
+
+    # ------------------------------------------------------------------ ML Studio
+    def _post_studio(self, path: str, files: dict, data: dict) -> requests.Response:
+        r = self.http.post(f"{self.base}{path}", files=files, data=data, timeout=STUDIO_TIMEOUT)
+        if 400 <= r.status_code < 500:
+            try:
+                raise ValueError(_validation_message(r.json()))
+            except requests.JSONDecodeError:
+                raise ValueError(f"HTTP {r.status_code}") from None
+        r.raise_for_status()
+        return r
+
+    def studio_suggest(
+        self, file_bytes: bytes, target: str | None = None, filename: str = "dataset.csv"
+    ) -> dict:
+        """POST /studio/features/suggest."""
+        files = {"file": (filename, file_bytes, "text/csv")}
+        return self._post_studio(
+            "/studio/features/suggest", files, {"target": target} if target else {}
+        ).json()
+
+    def studio_apply(
+        self, file_bytes: bytes, ops: list[dict], filename: str = "dataset.csv"
+    ) -> dict:
+        """POST /studio/features/apply: new CSV, change log, sample rows."""
+        files = {"file": (filename, file_bytes, "text/csv")}
+        return self._post_studio("/studio/features/apply", files, {"ops": json.dumps(ops)}).json()
+
+    def studio_train(
+        self, real_bytes: bytes, synthetic_bytes: bytes, target: str, tune: bool = False
+    ) -> dict:
+        """POST /studio/train: real-vs-synthetic AutoML comparison."""
+        files = {
+            "real": ("real.csv", real_bytes, "text/csv"),
+            "synthetic": ("synthetic.csv", synthetic_bytes, "text/csv"),
+        }
+        data = {"target": target, "tune": "true" if tune else "false"}
+        return self._post_studio("/studio/train", files, data).json()
+
+    def studio_assistant(self, question: str, context: dict) -> dict:
+        """POST /studio/assistant: offline rule-based answer + suggested questions."""
+        data = {"question": question, "context": json.dumps(context)}
+        return self._post_studio("/studio/assistant", {}, data).json()
+
+    def studio_pdf(self, payload: dict) -> bytes:
+        """POST /studio/export/pdf: PDF bytes for a report payload."""
+        return self._post_studio("/studio/export/pdf", {}, {"payload": json.dumps(payload)}).content
+
+    def studio_project(
+        self, synthetic_bytes: bytes, target: str, model: str, params: dict, result: dict
+    ) -> bytes:
+        """POST /studio/export/project: zip with scripts, notebook and a trained model."""
+        files = {"synthetic": ("synthetic.csv", synthetic_bytes, "text/csv")}
+        data = {
+            "target": target,
+            "model": model,
+            "params": json.dumps(params or {}),
+            "result": json.dumps(result or {}),
+        }
+        return self._post_studio("/studio/export/project", files, data).content
 
 
 def _validation_message(body: dict) -> str:
