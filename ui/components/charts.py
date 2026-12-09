@@ -131,6 +131,11 @@ def distribution_chart(real_df: pd.DataFrame, synth_df: pd.DataFrame, col: str) 
             }
         )
 
+    return _paired_bars(plot_df, col)
+
+
+def _paired_bars(plot_df: pd.DataFrame, title: str, height: int = 270) -> alt.Chart:
+    """Real vs synthetic bars per bucket (columns bucket, order, source, share)."""
     return (
         alt.Chart(plot_df)
         .mark_bar()
@@ -138,7 +143,7 @@ def distribution_chart(real_df: pd.DataFrame, synth_df: pd.DataFrame, col: str) 
             x=alt.X(
                 "bucket:N",
                 sort=alt.EncodingSortField(field="order", order="ascending"),
-                title=col,
+                title=title,
                 axis=alt.Axis(labelColor=CREAM, titleColor=MUTED, labelAngle=-25, gridColor=LINE),
             ),
             xOffset="source:N",
@@ -156,10 +161,89 @@ def distribution_chart(real_df: pd.DataFrame, synth_df: pd.DataFrame, col: str) 
             ),
             tooltip=["source:N", "bucket:N", alt.Tooltip("share:Q", format=".1%")],
         )
-        .properties(height=270)
+        .properties(height=height)
         .configure(background="transparent", font="JetBrains Mono")
         .configure_view(stroke=None)
         .configure_axis(domainColor=LINE, titleFontWeight="normal", titleFontSize=11)
+    )
+
+
+def histogram_chart(hist: dict, title: str, height: int = 270) -> alt.Chart:
+    """Side-by-side real vs synthetic bars from a /lab fidelity histogram
+    ({labels, real, synthetic} shares), so the UI never needs the rows."""
+    labels = list(hist["labels"])
+    n = len(labels)
+    plot_df = pd.DataFrame(
+        {
+            "bucket": labels * 2,
+            "order": list(range(n)) * 2,
+            "source": ["Real"] * n + ["Synthetic"] * n,
+            "share": list(hist["real"]) + list(hist["synthetic"]),
+        }
+    )
+    return _paired_bars(plot_df, title, height)
+
+
+def correlation_heatmap(corr: dict) -> alt.Chart:
+    """Synthetic minus real correlation per column pair; red = too strong, blue = too weak."""
+    cols = list(corr["columns"])
+    rows = [
+        {
+            "a": a,
+            "b": b,
+            "difference": float(corr["difference"][i][j]),
+            "real": float(corr["real"][i][j]),
+            "synthetic": float(corr["synthetic"][i][j]),
+        }
+        for i, a in enumerate(cols)
+        for j, b in enumerate(cols)
+    ]
+    size = max(240, min(480, 44 * len(cols)))
+    axis = {
+        "labelColor": CREAM,
+        "labelLimit": 140,
+        "title": None,
+        "domain": False,
+        "ticks": False,
+        "labelOverlap": False,
+        "labelFontSize": 10,
+    }
+    base = alt.Chart(pd.DataFrame(rows)).encode(
+        x=alt.X("a:N", sort=cols, axis=alt.Axis(labelAngle=-40, **axis)),
+        y=alt.Y("b:N", sort=cols, axis=alt.Axis(**axis)),
+    )
+    cells = base.mark_rect(stroke=LINE, strokeWidth=1).encode(
+        color=alt.Color(
+            "difference:Q",
+            scale=alt.Scale(
+                domain=[-0.5, 0, 0.5], range=[STEEL_LIGHT, "#1B1B1E", RED_ACCENT], clamp=True
+            ),
+            legend=alt.Legend(
+                title="synthetic − real",
+                titleColor=MUTED,
+                labelColor=MUTED,
+                orient="right",
+                format="+.1f",
+            ),
+        ),
+        tooltip=[
+            alt.Tooltip("a:N", title="column"),
+            alt.Tooltip("b:N", title="with"),
+            alt.Tooltip("real:Q", format="+.2f"),
+            alt.Tooltip("synthetic:Q", format="+.2f"),
+            alt.Tooltip("difference:Q", format="+.2f"),
+        ],
+    )
+    text = (
+        base.mark_text(fontSize=9, color=CREAM)
+        .encode(text=alt.Text("difference:Q", format="+.2f"))
+        .transform_filter("abs(datum.difference) >= 0.1")
+    )
+    return (
+        alt.layer(cells, text)
+        .properties(height=size)
+        .configure(background="transparent", font="JetBrains Mono")
+        .configure_view(stroke=None)
     )
 
 

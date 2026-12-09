@@ -63,7 +63,16 @@ def _set_active(raw: bytes, name: str) -> None:
     SS["custom_csv_bytes"] = raw
     SS["custom_csv_name"] = name
     SS["custom_real_df"] = pd.read_csv(io.BytesIO(raw))
-    for key in ("custom_synth_result", "gen_result", "gen_result_key", "gen_error", "cfg_lab_rows"):
+    for key in (
+        "custom_synth_result",
+        "gen_result",
+        "gen_result_key",
+        "gen_error",
+        "cfg_lab_rows",
+        "cmp_fidelity",
+        "cmp_bundle",
+        "cmp_error",
+    ):
         SS.pop(key, None)
 
 

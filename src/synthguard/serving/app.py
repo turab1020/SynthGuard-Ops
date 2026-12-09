@@ -248,6 +248,8 @@ app = FastAPI(
 # over 1 MB to a temporary file on disk, and uploaded data must never touch the disk.
 MultiPartParser.spool_max_size = MAX_UPLOAD_BYTES + 2**20
 UPLOAD_OVERHEAD = 64 * 1024  # multipart boundaries and form fields around the file
+# routes that carry two uploads (real + synthetic, or synthetic + report/provenance)
+TWO_PART_ROUTES = {"/lab/fidelity", "/lab/bundle"}
 
 
 @app.middleware("http")
@@ -272,7 +274,8 @@ async def limit_lab_uploads(request: Request, call_next):
     """Reject oversized /lab uploads before the body is read (so nothing large is buffered)."""
     if request.method == "POST" and request.url.path.startswith("/lab/"):
         length = request.headers.get("content-length", "")
-        if length.isdigit() and int(length) > MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD:
+        parts = 2 if request.url.path in TWO_PART_ROUTES else 1
+        if length.isdigit() and int(length) > parts * MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD:
             return JSONResponse(
                 {"detail": f"Uploaded CSV exceeds the {MAX_UPLOAD_BYTES // 2**20} MB limit."},
                 status_code=413,
@@ -415,6 +418,9 @@ def capabilities():
             "presets": preset_table(),
             "default_preset": DEFAULT_PRESET,
             "balance_methods": list(BALANCE_METHODS),
+            "fidelity": True,
+            "report": True,
+            "bundle": True,
         },
     }
 
@@ -707,6 +713,8 @@ _ROUTES = {
     "/lab/clean",
     "/lab/recommend",
     "/lab/generate",
+    "/lab/fidelity",
+    "/lab/bundle",
     *(f"/lab/demo/{name}" for name in DEMO_DATASETS),
 }
 for _route in (

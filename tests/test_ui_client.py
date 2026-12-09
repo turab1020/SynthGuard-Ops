@@ -167,3 +167,22 @@ def test_lab_recommend_and_generate_through_the_client(api):
     assert len(out["candidates"]) == 3 and out["verdict"]["status"]
     with pytest.raises(ValueError, match="classification target"):
         api.lab_generate(raw, demo["filename"], target="monthly_charges", balance="smote")
+
+
+def test_lab_fidelity_and_bundle_round_trip(api):
+    import io
+    import zipfile
+
+    demo = api.lab_demo("imbalanced_churn")
+    raw = demo["csv_content"].encode()
+    out = api.lab_generate(raw, demo["filename"], target="churn", preset="accurate", n_rows=400)
+    assert out["csv_content"] and out["report_html"].startswith("<!DOCTYPE html>")
+    fid = api.lab_fidelity(raw, out["csv_content"].encode(), target="churn")
+    assert fid["summary"]["columns_compared"] >= 5 and fid["class_distribution"]
+    data = api.lab_bundle(out["csv_content"], out["report_html"], out["provenance"])
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert names == ["synthetic_data.csv", "report.html", "provenance.json"]
+    with pytest.raises(ValueError, match="hash"):
+        api.lab_bundle(out["csv_content"] + "1\n", out["report_html"], out["provenance"])
+    with pytest.raises(ValueError, match="same columns"):
+        api.lab_fidelity(raw, b"a,b\n" + b"1,2\n" * 30)

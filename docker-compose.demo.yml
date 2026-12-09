@@ -11,6 +11,8 @@ services:
       context: .
       dockerfile: Dockerfile.lab
     image: synthguard-lab-api
+    environment:
+      GIT_COMMIT: ${GIT_COMMIT:-}  # recorded in provenance.json; set by `make demo`
     ports:
       - "8000:8000"
 
