@@ -69,6 +69,8 @@ from synthguard.serving.custom_synth import (
 )
 from synthguard.serving.explain import FEATURES, explain
 from synthguard.serving.lab_routes import build_router as build_lab_router
+from synthguard.serving.predict_routes import build_router as build_predict_router
+from synthguard.serving.predict_tools import ACTIONABLE, EDUCATION_NUM, MAX_BATCH_ROWS
 
 
 def _resolve_project_root() -> Path:
@@ -405,6 +407,15 @@ def capabilities():
         "max_epsilon": MAX_EPSILON,
         "default_epsilon": 3.0,
         "max_upload_mb": MAX_UPLOAD_BYTES // (1024 * 1024),
+        "predict_tools": {
+            "batch": True,
+            "max_batch_rows": MAX_BATCH_ROWS,
+            "what_if": True,
+            "counterfactual": True,
+            "freshness": True,
+            "changeable_features": list(ACTIONABLE),
+            "education_num": EDUCATION_NUM,
+        },
         "privacy_gate": {
             "max_mia_auc": QUICK_GATE_MAX_MIA_AUC,
             "max_exact_match_rate": QUICK_GATE_MAX_EXACT_MATCH,
@@ -700,6 +711,10 @@ _ROUTES = {
     "/health",
     "/model/audit",
     "/predict",
+    "/predict/batch",
+    "/predict/what-if",
+    "/predict/counterfactual",
+    "/model/freshness",
     "/generate",
     "/capabilities",
     "/synthesize",
@@ -766,3 +781,4 @@ def _log_request(features: dict, label: str, probability: float, model_version: 
 
 
 app.include_router(build_lab_router(REGISTRY, capabilities))
+app.include_router(build_predict_router(REGISTRY, load_model, PersonFeatures))

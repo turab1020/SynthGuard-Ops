@@ -74,7 +74,7 @@ lab-setup:
 # Dataset Lab + UI tests, including the ones CI skips (-rs lists anything still skipped).
 test-lab: lab-setup
 	$(OMP_ENV) $(BIN)/pytest -rs tests/test_lab.py tests/test_lab_routes.py tests/test_lab_generate.py \
-		tests/test_lab_report.py \
+		tests/test_lab_report.py tests/test_ui_predict.py tests/test_predict_tools.py \
 		tests/test_ui_components.py tests/test_ui_client.py
 
 DEMO_COMPOSE = docker compose -f docker-compose.demo.yml
@@ -82,6 +82,8 @@ DEMO_COMPOSE = docker compose -f docker-compose.demo.yml
 export GIT_COMMIT ?= $(shell git rev-parse HEAD 2>/dev/null)
 
 # Lab API (:8000) + UI (:8501); waits until both health checks pass.
+# The model-freshness chip uses the commit date of the exported model.
+export SYNTHGUARD_MODEL_DATE ?= $(shell git log -1 --format=%cI -- deploy/model 2>/dev/null)
 demo:
 	$(DEMO_COMPOSE) up -d --build --wait
 	@echo "UI  http://localhost:8501   API  http://localhost:8000/docs"

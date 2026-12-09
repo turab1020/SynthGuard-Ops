@@ -37,3 +37,22 @@ def build_sample_dataset(n: int = 180) -> pd.DataFrame:
             "churned": churned,
         }
     )
+
+
+def build_batch_sample(specs: list, n: int = 25, seed: int = 7) -> pd.DataFrame:
+    """A small, made-up batch for the income model built from the API's own form schema
+    (categories from its enums, numbers inside its ranges), so it always validates."""
+    rng = np.random.default_rng(seed)
+    data = {}
+    for f in specs:
+        if f.kind == "category":
+            options = [o for o in f.options if o != "Unknown"] or list(f.options)
+            data[f.name] = rng.choice(options, size=n)
+        else:
+            lo = f.minimum if f.minimum is not None else 0
+            hi = f.maximum if f.maximum is not None else max(int(f.default or 0) * 2, lo + 10)
+            if f.name in {"capital_gain", "capital_loss"}:
+                data[f.name] = np.where(rng.random(n) < 0.85, 0, rng.integers(lo, 9000, n))
+            else:
+                data[f.name] = rng.integers(lo, hi + 1, n)
+    return pd.DataFrame(data)

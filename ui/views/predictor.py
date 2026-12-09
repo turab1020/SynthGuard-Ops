@@ -13,11 +13,19 @@ from components.connection import get_api
 from components.html import label, ring
 from components.theme import CREAM, STEEL_LIGHT, STORAGE_LABELS
 
+from views import predict_extras
+
 
 def render(
-    base: str, openapi: dict, model_audit: dict, dataset_prof: str, storage_backend: str
+    base: str,
+    openapi: dict,
+    model_audit: dict,
+    dataset_prof: str,
+    storage_backend: str,
+    caps: dict | None = None,
 ) -> None:
-    """Draw the predictor tab; the last prediction is kept in st.session_state["result"]."""
+    """Draw the predictor tab; the last prediction is kept in st.session_state["result"] and
+    its inputs in ["predict_inputs"] (the starting point for what-if and counterfactuals)."""
     specs = field_specs(openapi)
     with st.form("predict", border=False):
         st.html(label("Input", f"{len(specs)} FEATURES · PROFILE: {escape(dataset_prof.upper())}"))
@@ -39,6 +47,7 @@ def render(
     if submitted:
         try:
             st.session_state["result"] = get_api(base).predict(values, top_k=top_k)
+            st.session_state["predict_inputs"] = dict(values)
         except ValueError as exc:
             st.error(f"The API rejected the input: {exc}")
         except requests.RequestException as exc:
@@ -91,6 +100,8 @@ def render(
                 f"contributions = logit {exp['logit']:+.3f}</span>"
                 f"<span>→ probability {p:.3f}</span></div>"
             )
+        predict_extras.what_if_panel(base, caps or {}, specs)
+        predict_extras.counterfactual_panel(base, caps or {})
 
     fair = model_audit.get("fairness") or {
         "sex_dp_diff": 0.2126,
@@ -116,3 +127,4 @@ def render(
         f"<span><small>MAX DP THRESHOLD</small>≤ {float(fair.get('max_dp_diff', 0.25)):.2f}</span>"
         f"</div></div>"
     )
+    predict_extras.batch_panel(base, caps or {}, specs)
