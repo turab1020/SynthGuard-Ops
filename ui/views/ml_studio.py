@@ -18,6 +18,8 @@ from components.charts import CREAM, GREEN_ACCENT, MUTED, RED_ACCENT, STEEL_LIGH
 from components.connection import get_api
 from components.html import label
 
+from views import csv_studio, dataset_lab, generation
+
 SS = st.session_state
 TAB_NAME = "ML Studio (Features · AutoML · Explain)"
 RESULT_KEYS = ("studio_suggest", "studio_result", "studio_error", "studio_pdf", "studio_zip")
@@ -33,8 +35,9 @@ def available(caps: dict) -> bool:
 def _synthetic_csv() -> str | None:
     if SS.get("studio_uploaded_synth_csv"):
         return SS["studio_uploaded_synth_csv"]
-    for key in ("gen_result", "custom_synth_result"):
-        res = SS.get(key)
+    # only results generated from the table that is active now (a stale one would compare
+    # synthetic rows of one table against the real rows of another)
+    for res in (generation.current_result(), SS.get("custom_synth_result")):
         if res and res.get("csv_content"):
             return res["csv_content"]
     return None
@@ -154,9 +157,10 @@ def _features(base: str, df: pd.DataFrame) -> None:
             out = get_api(base).studio_apply(
                 SS["custom_csv_bytes"], chosen_ops, SS.get("custom_csv_name", "dataset.csv")
             )
-            raw = out["csv_content"].encode()
-            SS["custom_csv_bytes"], SS["custom_real_df"] = raw, pd.read_csv(io.BytesIO(raw))
-            for key in ("gen_result", "gen_result_key", "custom_synth_result", *RESULT_KEYS):
+            dataset_lab._set_active(
+                out["csv_content"].encode(), SS.get("custom_csv_name", "dataset.csv")
+            )
+            for key in RESULT_KEYS:
                 SS.pop(key, None)
             SS["studio_fe_log"] = out["change_log"]
             st.rerun()
@@ -169,14 +173,8 @@ def _features(base: str, df: pd.DataFrame) -> None:
         width="stretch",
         key="studio_fe_undo",
     ):
-        SS["custom_csv_bytes"], SS["custom_real_df"] = original["bytes"], original["df"]
-        for key in (
-            "gen_result",
-            "gen_result_key",
-            "custom_synth_result",
-            "studio_fe_log",
-            *RESULT_KEYS,
-        ):
+        dataset_lab._set_active(original["bytes"], original["name"])
+        for key in ("studio_fe_log", *RESULT_KEYS):
             SS.pop(key, None)
         st.rerun()
     if SS.get("studio_fe_log"):
@@ -233,7 +231,12 @@ def _confusion(labels: list[str], real: list[list[int]], synth: list[list[int]])
         heat = base.mark_rect().encode(
             color=alt.Color("Count:Q", scale=alt.Scale(scheme="blues"), legend=None)
         )
-        text = base.mark_text(color=CREAM).encode(text="Count:Q")
+        # dark text on the light cells, light text on the dark ones (readable at both ends)
+        half = max(max(r) for r in m) / 2 if m else 0
+        text = base.mark_text().encode(
+            text="Count:Q",
+            color=alt.condition(alt.datum.Count > half, alt.value(CREAM), alt.value("#1b1f24")),
+        )
         col.caption(title)
         col.altair_chart((heat + text).properties(height=200), width="stretch")
 
@@ -502,7 +505,7 @@ def _pdf_payload(res: dict) -> dict:
     }
 
 
-def _export(base: str, synth_csv: str | None) -> None:
+def _export(base: str, synth_csv: str | None, pdf: bool = True) -> None:
     res = SS.get("studio_result")
     if not res or synth_csv is None:
         _empty("TRAIN MODELS FIRST · then download the report, the data and a runnable project")
@@ -519,7 +522,12 @@ def _export(base: str, synth_csv: str | None) -> None:
             width="stretch",
             key="studio_csv_dl",
         )
-        if b.button("Build PDF report", width="stretch", key="studio_pdf_build"):
+        if not pdf:
+            b.button(
+                "PDF report (needs the demo stack)", disabled=True, width="stretch",
+                key="studio_pdf_off",
+            )  # fmt: skip
+        elif b.button("Build PDF report", width="stretch", key="studio_pdf_build"):
             try:
                 SS["studio_pdf"] = get_api(base).studio_pdf(_pdf_payload(res))
             except (ValueError, requests.RequestException) as exc:
@@ -619,12 +627,9 @@ def _dataset_uploader() -> None:
             if sig != SS.get("studio_real_upload_sig"):
                 try:
                     parsed = pd.read_csv(io.BytesIO(raw))
-                    SS["studio_original"] = {"bytes": raw, "name": up_real.name, "df": parsed}
-                    SS["custom_csv_bytes"] = raw
-                    SS["custom_csv_name"] = up_real.name
-                    SS["custom_real_df"] = parsed
+                    csv_studio._load(raw, up_real.name, parsed)  # same reset as CSV Studio
                     SS["studio_real_upload_sig"] = sig
-                    for k in (*RESULT_KEYS, "studio_fe_log", "cfg_target"):
+                    for k in (*RESULT_KEYS, "studio_fe_log"):
                         SS.pop(k, None)
                     st.rerun()
                 except Exception as exc:
@@ -647,7 +652,7 @@ def _dataset_uploader() -> None:
 def render(base: str, caps: dict) -> None:
     """Draw the four sections; supports direct CSV upload or the active table from CSV Studio."""
     if not available(caps):
-        _empty("ML STUDIO NEEDS THE LOCAL STACK (shap + reportlab) · not available on this API")
+        _empty("ML STUDIO RUNS ON THE LOCAL DEMO STACK (make demo) · not enabled on this API")
         return
     _assistant(base)
     _dataset_uploader()
@@ -668,4 +673,4 @@ def render(base: str, caps: dict) -> None:
     with t3:
         _explain()
     with t4:
-        _export(base, synth_csv)
+        _export(base, synth_csv, pdf=bool(caps.get("studio_pdf")))

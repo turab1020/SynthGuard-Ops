@@ -251,24 +251,48 @@ def _aggregate(names: list[str], values: np.ndarray, columns: list[str]) -> dict
     return totals
 
 
+def _shap_values(model: Any, xt: np.ndarray, model_name: str) -> np.ndarray | None:
+    """Exact SHAP values per encoded column (rows x columns), or None for unsupported models.
+
+    No `shap` package needed for the common cases:
+    - XGBoost: native TreeSHAP (`pred_contribs`), the same method `/predict` uses.
+    - Linear models: exact linear SHAP, coef * (x - mean(x)) (features treated as independent).
+    - Random forest: the `shap` package's TreeExplainer, only where it is installed.
+    """
+    if model_name == "xgboost":
+        import xgboost as xgb
+
+        contribs = model.get_booster().predict(xgb.DMatrix(xt), pred_contribs=True)
+        contribs = np.asarray(contribs)
+        if contribs.ndim == 3:  # multi-class: (rows, classes, columns + bias)
+            contribs = np.abs(contribs).mean(axis=1)
+        return contribs[:, :-1]  # drop the bias column
+    if model_name in {"logistic_regression", "ridge"}:
+        coef = np.atleast_2d(np.asarray(model.coef_, dtype=float))
+        centred = xt - xt.mean(axis=0)
+        return np.abs(centred[:, None, :] * coef[None, :, :]).mean(axis=1)
+    if model_name == "random_forest":
+        try:
+            import shap
+        except ImportError:
+            return None
+        values = shap.TreeExplainer(model).shap_values(xt)
+        values = np.asarray(values[-1] if isinstance(values, list) else values)
+        return values[:, :, -1] if values.ndim == 3 else values
+    return None
+
+
 def _shap_rows(pipe: Pipeline, xte: pd.DataFrame, model_name: str) -> dict[str, Any] | None:
     """Mean |SHAP| per original feature for the best real-trained model, or None."""
     try:
-        import shap
-
         pre, model = pipe.named_steps["pre"], pipe.named_steps["model"]
         sample = xte.head(SHAP_SAMPLE)
-        xt = np.asarray(pre.transform(sample), dtype=float)
-        names = [str(n) for n in pre.get_feature_names_out()]
-        if model_name in TREE_MODELS:
-            values = shap.TreeExplainer(model).shap_values(xt)
-        elif model_name in {"logistic_regression", "ridge"}:
-            values = shap.LinearExplainer(model, xt).shap_values(xt)
-        else:
+        xt = pre.transform(sample)
+        xt = np.asarray(xt.toarray() if hasattr(xt, "toarray") else xt, dtype=float)
+        values = _shap_values(model, xt, model_name)
+        if values is None:
             return None
-        values = np.asarray(values[-1] if isinstance(values, list) else values)
-        if values.ndim == 3:
-            values = values[:, :, -1]
+        names = [str(n) for n in pre.get_feature_names_out()]
         agg = _aggregate(names, np.abs(values).mean(axis=0), [str(c) for c in xte.columns])
     except Exception:
         return None

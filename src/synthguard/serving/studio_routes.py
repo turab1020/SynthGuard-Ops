@@ -1,13 +1,15 @@
 """ML Studio routes: /studio/features/*, /studio/train, /studio/export/*.
 
 Same privacy stance as /lab: uploads are parsed in memory, never written to disk or logged, and
-error messages do not echo column names or values. Registered only where the heavy extras
-(shap, reportlab) are installed, so the 512 MB serving image is unchanged.
+error messages do not echo column names or values. Registered only when
+SYNTHGUARD_ENABLE_STUDIO=1 (set by the local demo stack), so the 512 MB Render service is unchanged.
+The PDF export also needs reportlab (lab image only); without it /studio/export/pdf answers 503.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -19,7 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from synthguard.serving.lab_routes import parse_upload, records
 from synthguard.studio.assistant import answer as assistant_answer
 from synthguard.studio.automl import train_compare
-from synthguard.studio.exports import build_pdf, build_project_zip
+from synthguard.studio.exports import build_pdf, build_project_zip, pdf_available
 from synthguard.studio.features import apply_features, suggest_features
 
 ENDPOINTS = ("suggest", "apply", "train", "pdf", "project", "assistant")
@@ -38,9 +40,8 @@ TWO_PART_STUDIO = {"/studio/train"}
 
 
 def studio_available() -> bool:
-    import importlib.util
-
-    return all(importlib.util.find_spec(m) for m in ("shap", "reportlab"))
+    """ML Studio is opt-in: AutoML is too heavy for the 512 MB Render instance."""
+    return os.environ.get("SYNTHGUARD_ENABLE_STUDIO", "0").strip().lower() in {"1", "true", "yes"}
 
 
 def _target(df: pd.DataFrame, target: str | None) -> str | None:
@@ -133,6 +134,10 @@ def build_router(registry: CollectorRegistry) -> APIRouter:
     @router.post("/export/pdf")
     async def export_pdf(payload: str = Form(...)):
         """Render a report payload (title, facts, tables, paragraphs) to PDF."""
+
+        if not pdf_available():
+            calls.labels("pdf", "error").inc()
+            raise HTTPException(503, "PDF export is not available on this server.")
 
         def run():
             try:
