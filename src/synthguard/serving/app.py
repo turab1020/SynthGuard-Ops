@@ -71,6 +71,8 @@ from synthguard.serving.explain import FEATURES, explain
 from synthguard.serving.lab_routes import build_router as build_lab_router
 from synthguard.serving.predict_routes import build_router as build_predict_router
 from synthguard.serving.predict_tools import ACTIONABLE, EDUCATION_NUM, MAX_BATCH_ROWS
+from synthguard.serving.studio_routes import STUDIO_PATHS, studio_available
+from synthguard.serving.studio_routes import build_router as build_studio_router
 
 
 def _resolve_project_root() -> Path:
@@ -251,7 +253,7 @@ app = FastAPI(
 MultiPartParser.spool_max_size = MAX_UPLOAD_BYTES + 2**20
 UPLOAD_OVERHEAD = 64 * 1024  # multipart boundaries and form fields around the file
 # routes that carry two uploads (real + synthetic, or synthetic + report/provenance)
-TWO_PART_ROUTES = {"/lab/fidelity", "/lab/bundle"}
+TWO_PART_ROUTES = {"/lab/fidelity", "/lab/bundle", "/studio/train"}
 
 
 @app.middleware("http")
@@ -274,7 +276,7 @@ async def observe(request: Request, call_next):
 @app.middleware("http")
 async def limit_lab_uploads(request: Request, call_next):
     """Reject oversized /lab uploads before the body is read (so nothing large is buffered)."""
-    if request.method == "POST" and request.url.path.startswith("/lab/"):
+    if request.method == "POST" and request.url.path.startswith(("/lab/", "/studio/")):
         length = request.headers.get("content-length", "")
         parts = 2 if request.url.path in TWO_PART_ROUTES else 1
         if length.isdigit() and int(length) > parts * MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD:
@@ -433,6 +435,7 @@ def capabilities():
             "report": True,
             "bundle": True,
         },
+        "studio": studio_available(),
     }
 
 
@@ -731,6 +734,7 @@ _ROUTES = {
     "/lab/fidelity",
     "/lab/bundle",
     *(f"/lab/demo/{name}" for name in DEMO_DATASETS),
+    *STUDIO_PATHS,
 }
 for _route in (
     "/health",
@@ -782,3 +786,5 @@ def _log_request(features: dict, label: str, probability: float, model_version: 
 
 app.include_router(build_lab_router(REGISTRY, capabilities))
 app.include_router(build_predict_router(REGISTRY, load_model, PersonFeatures))
+if studio_available():  # needs shap + reportlab: absent from the 512 MB serving image
+    app.include_router(build_studio_router(REGISTRY))
