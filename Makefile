@@ -70,12 +70,13 @@ rollback-registry:
 # Lab tests need the UI libraries too (streamlit/altair); CI skips those tests.
 lab-setup:
 	$(PY) -m pip install -q -r ui/requirements.txt
+	$(PY) -m pip install -q reportlab==5.1.3
 
 # Dataset Lab + UI tests, including the ones CI skips (-rs lists anything still skipped).
 test-lab: lab-setup
 	$(OMP_ENV) $(BIN)/pytest -rs tests/test_lab.py tests/test_lab_routes.py tests/test_lab_generate.py \
 		tests/test_lab_report.py tests/test_ui_predict.py tests/test_predict_tools.py \
-		tests/test_ui_components.py tests/test_ui_client.py
+		tests/test_ui_components.py tests/test_ui_client.py tests/test_studio.py
 
 DEMO_COMPOSE = docker compose -f docker-compose.demo.yml
 # The lab API records this commit in provenance.json.

@@ -1,13 +1,15 @@
 """ML Studio routes: /studio/features/*, /studio/train, /studio/export/*.
 
 Same privacy stance as /lab: uploads are parsed in memory, never written to disk or logged, and
-error messages do not echo column names or values. Registered only where the heavy extras
-(shap, reportlab) are installed, so the 512 MB serving image is unchanged.
+error messages do not echo column names or values. Registered only when
+SYNTHGUARD_ENABLE_STUDIO=1 (set by the local demo stack), so the 512 MB Render service is unchanged.
+The PDF export uses reportlab where installed (lab image), else a plain built-in PDF writer.
 """
 
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -38,9 +40,8 @@ TWO_PART_STUDIO = {"/studio/train"}
 
 
 def studio_available() -> bool:
-    import importlib.util
-
-    return importlib.util.find_spec("sklearn") is not None
+    """ML Studio is opt-in: AutoML is too heavy for the 512 MB Render instance."""
+    return os.environ.get("SYNTHGUARD_ENABLE_STUDIO", "0").strip().lower() in {"1", "true", "yes"}
 
 
 def _target(df: pd.DataFrame, target: str | None) -> str | None:

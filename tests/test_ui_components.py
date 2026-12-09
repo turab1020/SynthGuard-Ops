@@ -198,13 +198,43 @@ def test_public_url_for_links(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "module", ["predictor", "csv_studio", "dataset_lab", "monitor", "generator", "compare"]
+    "module",
+    ["predictor", "csv_studio", "dataset_lab", "monitor", "generator", "compare", "ml_studio"],
 )
 def test_views_expose_render(module):
     pytest.importorskip("streamlit")
     pytest.importorskip("requests")
     view = importlib.import_module(f"views.{module}")
     assert callable(view.render)
+
+
+def test_hero_lists_ml_studio_only_when_enabled(monkeypatch):
+    pytest.importorskip("streamlit")
+    from components import layout
+
+    seen: list[str] = []
+    monkeypatch.setattr(layout.st, "html", seen.append)
+    layout.hero()
+    assert "3-TAB" in seen[0].upper() and "ML Studio" not in seen[1]
+    seen.clear()
+    layout.hero(studio=True)
+    assert "4-TAB" in seen[0].upper() and "<b>04</b>ML Studio" in seen[1]
+
+
+def test_ml_studio_ignores_a_stale_synthetic_table(monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("requests")
+    from views import generation, ml_studio
+
+    state = {"gen_result": {"csv_content": "a\n1\n"}}
+    monkeypatch.setattr(ml_studio, "SS", state)
+    monkeypatch.setattr(generation, "current_result", lambda: None)  # made from another table
+    assert ml_studio._synthetic_csv() is None
+    monkeypatch.setattr(generation, "current_result", lambda: state["gen_result"])
+    assert ml_studio._synthetic_csv() == "a\n1\n"
+    state["studio_uploaded_synth_csv"] = "b\n2\n"  # an explicit upload wins
+    assert ml_studio._synthetic_csv() == "b\n2\n"
+    assert ml_studio.available({"studio": True}) and not ml_studio.available({})
 
 
 # ------------------------------------------------------------------ M2 generation cards

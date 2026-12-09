@@ -14,6 +14,7 @@ services:
     environment:
       GIT_COMMIT: ${GIT_COMMIT:-}  # recorded in provenance.json; set by `make demo`
       SYNTHGUARD_MODEL_DATE: ${SYNTHGUARD_MODEL_DATE:-}  # model age chip; set by `make demo`
+      SYNTHGUARD_ENABLE_STUDIO: "1"  # ML Studio tab (AutoML); off on Render
     ports:
       - "8000:8000"
 

@@ -93,13 +93,16 @@ def sidebar_status(base: str, health: dict, caps: dict) -> None:
     st.sidebar.markdown(links_md)
 
 
-def hero() -> None:
-    """Blue headline card and the "control room tabs" card next to it."""
+def hero(studio: bool = False) -> None:
+    """Blue headline card and the "control room tabs" card next to it (4 tabs with ML Studio)."""
     hero_col, steps = st.columns([1.7, 1])
     with hero_col, st.container(key="card_blue_hero"):
         st.html(
             '<div class="sg-hero">'
-            + label("Enterprise MLOps & differential privacy control room", "3-TAB PLATFORM")
+            + label(
+                "Enterprise MLOps & differential privacy control room",
+                f"{4 if studio else 3}-TAB PLATFORM",
+            )
             + "<h1>Trained only on<br>synthetic data</h1>"
             "<p>Query the fairness-audited income classifier with exact TreeSHAP explanations, "
             "synthesize any custom CSV under formal ε-Differential Privacy with downloadable "
@@ -111,5 +114,7 @@ def hero() -> None:
             label("Control room tabs") + '<div class="sg-steps">'
             "<div><b>01</b>Income Predictor · TreeSHAP &amp; Fairness Gate</div>"
             "<div><b>02</b>CSV Privacy Studio · ε-DP, TSTR/MIA &amp; Certificate</div>"
-            "<div><b>03</b>MLOps Monitor · Cron Drift, Leaderboard &amp; Audit</div></div>"
+            "<div><b>03</b>MLOps Monitor · Cron Drift, Leaderboard &amp; Audit</div>"
+            + ("<div><b>04</b>ML Studio · Features, AutoML &amp; Explain</div>" if studio else "")
+            + "</div>"
         )

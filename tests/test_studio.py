@@ -9,14 +9,21 @@ import zipfile
 import numpy as np
 import pandas as pd
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from prometheus_client import CollectorRegistry
 
-from synthguard.serving.app import app
+from synthguard.serving import studio_routes
+from synthguard.serving.app import capabilities
+from synthguard.studio import automl, exports
 from synthguard.studio.automl import train_compare
 from synthguard.studio.exports import build_pdf, build_project_zip
 from synthguard.studio.features import apply_features, suggest_features
 
-client = TestClient(app)
+# the routes on their own app: the main app only mounts them when SYNTHGUARD_ENABLE_STUDIO=1
+_studio_app = FastAPI()
+_studio_app.include_router(studio_routes.build_router(CollectorRegistry()))
+client = TestClient(_studio_app)
 
 
 def _table(n: int = 400, seed: int = 0) -> pd.DataFrame:
@@ -105,7 +112,8 @@ def test_train_compare_needs_target_in_both():
         train_compare(real, real.drop(columns=["label"]), "label")
 
 
-def test_pdf_and_project_zip():
+def test_pdf_report():
+    pytest.importorskip("reportlab")
     pdf = build_pdf(
         {
             "title": "T",
@@ -116,6 +124,9 @@ def test_pdf_and_project_zip():
         }
     )
     assert pdf.startswith(b"%PDF")
+
+
+def test_project_zip():
     synth = _table(200, 3).drop(columns=["joined", "income2", "const"])
     z = zipfile.ZipFile(io.BytesIO(build_project_zip(synth, "label", "random_forest")))
     names = set(z.namelist())
@@ -158,8 +169,61 @@ def _csv(df: pd.DataFrame) -> bytes:
     return df.to_csv(index=False).encode()
 
 
+def test_studio_is_opt_in(monkeypatch):
+    monkeypatch.delenv("SYNTHGUARD_ENABLE_STUDIO", raising=False)
+    assert studio_routes.studio_available() is False
+    assert capabilities()["studio"] is False
+    monkeypatch.setenv("SYNTHGUARD_ENABLE_STUDIO", "1")
+    assert studio_routes.studio_available() is True
+    assert capabilities()["studio"] is True
+
+
+def test_pdf_without_reportlab_uses_the_builtin_writer(monkeypatch):
+    monkeypatch.setattr(exports, "pdf_available", lambda: False)
+    payload = {
+        "title": "Report (draft)",
+        "verdict": "APPROVED",
+        "facts": [["epsilon", "ε = 3"]],
+        "tables": [{"title": "t", "columns": ["a", "b"], "rows": [[1, 2]]}],
+        "paragraphs": [{"title": "p", "text": "back\\slash"}],
+    }
+    pdf = build_pdf(payload)
+    assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
+    assert b"Report \\(draft\\)" in pdf  # parentheses escaped
+    assert b"epsilon: ? = 3" in pdf  # non-Latin-1 replaced, not crashing
+    xref = int(pdf.rsplit(b"startxref", 1)[1].split()[0])
+    assert pdf[xref : xref + 4] == b"xref"  # offsets are right
+    r = client.post("/studio/export/pdf", data={"payload": json.dumps(payload)})
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+
+
+def test_shap_without_the_shap_package():
+    real = _table(400, 0).drop(columns=["joined", "income2", "const"])
+    feats = [c for c in real.columns if c != "label"]
+    x, y = real[feats], (real["label"] == "yes").astype(int).to_numpy()
+    pre = automl._preprocessor(x)
+    for name in ("xgboost", "logistic_regression"):
+        est = automl._estimators("classification", len(x))[name]
+        pipe = automl.Pipeline([("pre", pre), ("model", est)]).fit(x, y)
+        out = automl._shap_rows(pipe, x, name)
+        assert out is not None and {r["feature"] for r in out["rows"]} <= set(feats)
+        assert all(r["mean_abs_shap"] >= 0 for r in out["rows"])
+    # xgboost: contributions + bias reproduce the model margin exactly (TreeSHAP property)
+    pipe = automl.Pipeline(
+        [
+            ("pre", automl._preprocessor(x)),
+            ("model", automl._estimators("classification", 400)["xgboost"]),
+        ]
+    ).fit(x, y)
+    xt = pipe.named_steps["pre"].transform(x.head(20)).astype(float)
+    vals = automl._shap_values(pipe.named_steps["model"], xt, "xgboost")
+    margin = pipe.named_steps["model"].predict(xt, output_margin=True)
+    base = margin - vals.sum(axis=1)
+    assert np.allclose(base, base[0], atol=1e-4)
+    assert automl._shap_values(pipe.named_steps["model"], xt, "svm") is None
+
+
 def test_routes_end_to_end():
-    assert client.get("/capabilities").json()["studio"] is True
     df = _table(300).drop(columns=["income2"])
     r = client.post(
         "/studio/features/suggest",

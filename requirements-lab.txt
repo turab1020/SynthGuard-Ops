@@ -13,3 +13,5 @@ joblib
 prometheus-client
 pandera
 pyyaml
+# ML Studio PDF export only (not in requirements.lock; pinned here)
+reportlab==5.1.3

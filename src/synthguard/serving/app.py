@@ -3,6 +3,7 @@
 Environment:
   SYNTHGUARD_MODEL_DIR        exported model folder (default: <repo>/deploy/model)
   SYNTHGUARD_ENABLE_GENERATE  "1" to enable /generate (needs torch + SDV; off on Render)
+  SYNTHGUARD_ENABLE_STUDIO    "1" to enable /studio/* (ML Studio; off on Render)
   SYNTHGUARD_GENERATOR_PATH   pickled generator for /generate (default: models/<champion>.pkl)
   SYNTHGUARD_REQUEST_LOG      optional JSONL file, one line per prediction (for drift checks)
   SYNTHGUARD_REQUEST_BUFFER   how many recent predictions /monitoring/requests keeps (default 5000)
@@ -786,5 +787,5 @@ def _log_request(features: dict, label: str, probability: float, model_version: 
 
 app.include_router(build_lab_router(REGISTRY, capabilities))
 app.include_router(build_predict_router(REGISTRY, load_model, PersonFeatures))
-if studio_available():  # needs shap + reportlab: absent from the 512 MB serving image
+if studio_available():  # opt-in (SYNTHGUARD_ENABLE_STUDIO=1): off on the 512 MB Render service
     app.include_router(build_studio_router(REGISTRY))

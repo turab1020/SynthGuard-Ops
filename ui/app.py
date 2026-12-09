@@ -39,7 +39,7 @@ except requests.RequestException as exc:
 
 sidebar_status(base, health, caps)
 topbar(base, health, load_freshness(base))
-hero()
+hero(studio=ml_studio.available(caps))
 
 tab_names = [
     "Income Predictor (Live MLOps Model)",
