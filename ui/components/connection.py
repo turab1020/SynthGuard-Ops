@@ -31,3 +31,12 @@ def load_meta(base: str) -> tuple[dict, dict, dict, dict, dict]:
     except requests.RequestException:
         model_audit = {}
     return health, info, openapi, caps, model_audit
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def load_freshness(base: str) -> dict | None:
+    """/model/freshness for the top-bar chip; None for an API without it."""
+    try:
+        return get_api(base).freshness()
+    except requests.RequestException:
+        return None

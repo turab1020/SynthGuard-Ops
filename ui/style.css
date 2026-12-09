@@ -185,6 +185,13 @@ button[data-testid="stBaseButton-secondary"] { text-transform: uppercase; letter
   background: rgba(232, 194, 122, .14); color: #E8C27A; border: 1px solid rgba(232, 194, 122, .4);
 }
 
+/* ---------- M5: what-if, counterfactual, batch */
+.sg-chips span.sg-delta.up { border-color: #7CE0A8; }
+.sg-chips span.sg-delta.down { border-color: #F29B91; }
+.sg-chips span.sg-flag.fail { border-color: #F29B91; }
+.sg-chips span.sg-flag.pass { border-color: #7CE0A8; }
+.sg-muted { color: var(--muted); }
+
 /* ---------- M2: presets table, gates table, candidates, verdict */
 .sg-table-wrap { overflow-x: auto; border: 1px solid var(--line); background: var(--card); }
 .sg-table { width: 100%; border-collapse: collapse; font-size: 12.5px; color: var(--cream); }
