@@ -1,0 +1,8 @@
+{
+ "open_ui": 4.6,
+ "predict": 0.5,
+ "what_if": 0.5,
+ "counterfactual": 0.5,
+ "batch_sample": 0.5,
+ "batch_error": 0.6
+}
