@@ -505,7 +505,7 @@ def _pdf_payload(res: dict) -> dict:
     }
 
 
-def _export(base: str, synth_csv: str | None, pdf: bool = True) -> None:
+def _export(base: str, synth_csv: str | None) -> None:
     res = SS.get("studio_result")
     if not res or synth_csv is None:
         _empty("TRAIN MODELS FIRST · then download the report, the data and a runnable project")
@@ -522,12 +522,7 @@ def _export(base: str, synth_csv: str | None, pdf: bool = True) -> None:
             width="stretch",
             key="studio_csv_dl",
         )
-        if not pdf:
-            b.button(
-                "PDF report (needs the demo stack)", disabled=True, width="stretch",
-                key="studio_pdf_off",
-            )  # fmt: skip
-        elif b.button("Build PDF report", width="stretch", key="studio_pdf_build"):
+        if b.button("Build PDF report", width="stretch", key="studio_pdf_build"):
             try:
                 SS["studio_pdf"] = get_api(base).studio_pdf(_pdf_payload(res))
             except (ValueError, requests.RequestException) as exc:
@@ -673,4 +668,4 @@ def render(base: str, caps: dict) -> None:
     with t3:
         _explain()
     with t4:
-        _export(base, synth_csv, pdf=bool(caps.get("studio_pdf")))
+        _export(base, synth_csv)

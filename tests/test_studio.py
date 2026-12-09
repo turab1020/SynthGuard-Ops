@@ -15,9 +15,9 @@ from prometheus_client import CollectorRegistry
 
 from synthguard.serving import studio_routes
 from synthguard.serving.app import capabilities
-from synthguard.studio import automl
+from synthguard.studio import automl, exports
 from synthguard.studio.automl import train_compare
-from synthguard.studio.exports import build_pdf, build_project_zip, pdf_available
+from synthguard.studio.exports import build_pdf, build_project_zip
 from synthguard.studio.features import apply_features, suggest_features
 
 # the routes on their own app: the main app only mounts them when SYNTHGUARD_ENABLE_STUDIO=1
@@ -172,17 +172,29 @@ def _csv(df: pd.DataFrame) -> bytes:
 def test_studio_is_opt_in(monkeypatch):
     monkeypatch.delenv("SYNTHGUARD_ENABLE_STUDIO", raising=False)
     assert studio_routes.studio_available() is False
-    assert capabilities()["studio"] is False and capabilities()["studio_pdf"] is False
+    assert capabilities()["studio"] is False
     monkeypatch.setenv("SYNTHGUARD_ENABLE_STUDIO", "1")
     assert studio_routes.studio_available() is True
     assert capabilities()["studio"] is True
-    assert capabilities()["studio_pdf"] is pdf_available()
 
 
-def test_pdf_route_without_reportlab_is_503(monkeypatch):
-    monkeypatch.setattr(studio_routes, "pdf_available", lambda: False)
-    r = client.post("/studio/export/pdf", data={"payload": json.dumps({"title": "x"})})
-    assert r.status_code == 503 and "not available" in r.json()["detail"]
+def test_pdf_without_reportlab_uses_the_builtin_writer(monkeypatch):
+    monkeypatch.setattr(exports, "pdf_available", lambda: False)
+    payload = {
+        "title": "Report (draft)",
+        "verdict": "APPROVED",
+        "facts": [["epsilon", "ε = 3"]],
+        "tables": [{"title": "t", "columns": ["a", "b"], "rows": [[1, 2]]}],
+        "paragraphs": [{"title": "p", "text": "back\\slash"}],
+    }
+    pdf = build_pdf(payload)
+    assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF")
+    assert b"Report \\(draft\\)" in pdf  # parentheses escaped
+    assert b"epsilon: ? = 3" in pdf  # non-Latin-1 replaced, not crashing
+    xref = int(pdf.rsplit(b"startxref", 1)[1].split()[0])
+    assert pdf[xref : xref + 4] == b"xref"  # offsets are right
+    r = client.post("/studio/export/pdf", data={"payload": json.dumps(payload)})
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
 
 
 def test_shap_without_the_shap_package():
@@ -246,10 +258,7 @@ def test_routes_end_to_end():
     )
     assert r.status_code == 200 and r.json()["best"]["name"]
     r = client.post("/studio/export/pdf", data={"payload": json.dumps({"title": "x"})})
-    if pdf_available():
-        assert r.status_code == 200 and r.content.startswith(b"%PDF")
-    else:
-        assert r.status_code == 503
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
     r = client.post(
         "/studio/export/project",
         files={"synthetic": ("s.csv", _csv(work), "text/csv")},

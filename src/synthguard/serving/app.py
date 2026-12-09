@@ -74,7 +74,6 @@ from synthguard.serving.predict_routes import build_router as build_predict_rout
 from synthguard.serving.predict_tools import ACTIONABLE, EDUCATION_NUM, MAX_BATCH_ROWS
 from synthguard.serving.studio_routes import STUDIO_PATHS, studio_available
 from synthguard.serving.studio_routes import build_router as build_studio_router
-from synthguard.studio.exports import pdf_available
 
 
 def _resolve_project_root() -> Path:
@@ -438,7 +437,6 @@ def capabilities():
             "bundle": True,
         },
         "studio": studio_available(),
-        "studio_pdf": studio_available() and pdf_available(),
     }
 
 
