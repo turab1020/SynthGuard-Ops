@@ -124,6 +124,47 @@ class Api:
         r.raise_for_status()
         return r.json()
 
+    def _post_json(self, path: str, body: dict, **params) -> dict:
+        """POST JSON; 4xx errors become ValueError with the API's message."""
+        r = self.http.post(f"{self.base}{path}", params=params or None, json=body, timeout=TIMEOUT)
+        if 400 <= r.status_code < 500:
+            try:
+                raise ValueError(_validation_message(r.json()))
+            except requests.JSONDecodeError:
+                raise ValueError(f"HTTP {r.status_code}") from None
+        r.raise_for_status()
+        return r.json()
+
+    def what_if(self, person: dict, changes: dict, top_k: int = 5) -> dict:
+        """POST /predict/what-if: base vs changed prediction, delta and SHAP moves."""
+        return self._post_json(
+            "/predict/what-if", {"person": person, "changes": changes}, top_k=top_k
+        )
+
+    def counterfactual(self, person: dict) -> dict:
+        """POST /predict/counterfactual: smallest 1-2 feature changes that flip the class."""
+        return self._post_json("/predict/counterfactual", person)
+
+    def predict_batch(self, file_bytes: bytes, output: str = "json") -> dict | str:
+        """POST /predict/batch: JSON body, or the CSV text when output="csv"."""
+        r = self.http.post(
+            f"{self.base}/predict/batch",
+            files={"file": ("batch.csv", file_bytes, "text/csv")},
+            data={"output": output},
+            timeout=TIMEOUT,
+        )
+        if 400 <= r.status_code < 500:
+            try:
+                raise ValueError(_validation_message(r.json()))
+            except requests.JSONDecodeError:
+                raise ValueError(f"HTTP {r.status_code}") from None
+        r.raise_for_status()
+        return r.text if output == "csv" else r.json()
+
+    def freshness(self) -> dict:
+        """GET /model/freshness: model version, data, commits and age."""
+        return self._get("/model/freshness")
+
     def generate(self, n: int = 10) -> dict:
         return self._get("/generate", timeout=120, n=n)
 

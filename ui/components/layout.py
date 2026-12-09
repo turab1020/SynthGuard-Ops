@@ -8,6 +8,7 @@ from html import escape
 import streamlit as st
 
 from components.html import commit_sync_status, label, svg_img
+from components.predict_cards import freshness_title, freshness_value
 from components.theme import ARROW, DEFAULT_ENGINES, LOGO, STORAGE_LABELS
 
 
@@ -18,8 +19,9 @@ def public_url(base: str) -> str:
     return (os.environ.get("SYNTHGUARD_PUBLIC_API_URL") or base).strip().rstrip("/")
 
 
-def topbar(base: str, health: dict | None) -> None:
-    """Dataset profile, model version, storage backend, commit sync, MLflow & API links."""
+def topbar(base: str, health: dict | None, fresh: dict | None = None) -> None:
+    """Dataset profile, model version (with its age when the API reports freshness), storage
+    backend, commit sync, MLflow & API links."""
     up = health is not None
     h = health or {}
     profile_raw = str(h.get("dataset_profile") or "uci_adult").replace("_", " ").upper()
@@ -29,7 +31,17 @@ def topbar(base: str, health: dict | None) -> None:
 
     stats_cells = [
         ("Profile", escape(profile_raw) if up else "—"),
-        ("Model", f"v{escape(str(h.get('model_version', '?')))}" if up else "—"),
+        (
+            "Model",
+            (
+                f'<span title="{escape(freshness_title(fresh), quote=True)}">'
+                f"{freshness_value(fresh)}</span>"
+                if up and fresh
+                else f"v{escape(str(h.get('model_version', '?')))}"
+                if up
+                else "—"
+            ),
+        ),
         ("Storage", escape(storage_txt) if up else "—"),
         ("Commit Sync", escape(sync_txt) if up else "—"),
         ("API", f'<i class="sg-dot{"" if up else " down"}"></i>{"UP" if up else "DOWN"}'),

@@ -18,7 +18,7 @@ FAVICON = HERE / "favicon.svg"
 st.set_page_config(page_title="SynthGuard-Ops", page_icon=str(FAVICON), layout="wide")
 st.html(f"<style>{(HERE / 'style.css').read_text()}</style>")
 
-from components.connection import load_meta  # noqa: E402
+from components.connection import load_freshness, load_meta  # noqa: E402
 from components.layout import hero, sidebar_status, topbar  # noqa: E402
 from components.theme import DEFAULT_ENGINES  # noqa: E402
 from views import csv_studio, generator, ml_studio, monitor, predictor  # noqa: E402
@@ -38,7 +38,7 @@ except requests.RequestException as exc:
     st.stop()
 
 sidebar_status(base, health, caps)
-topbar(base, health)
+topbar(base, health, load_freshness(base))
 hero()
 
 tab_names = [
@@ -59,6 +59,7 @@ with tabs[0]:
         model_audit,
         dataset_prof=str(health.get("dataset_profile") or "uci_adult"),
         storage_backend=str(health.get("storage_backend") or "memory"),
+        caps=caps,
     )
 with tabs[1]:
     csv_studio.render(base, caps, caps.get("engines", DEFAULT_ENGINES))
