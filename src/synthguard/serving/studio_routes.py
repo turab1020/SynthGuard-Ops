@@ -40,7 +40,7 @@ TWO_PART_STUDIO = {"/studio/train"}
 def studio_available() -> bool:
     import importlib.util
 
-    return all(importlib.util.find_spec(m) for m in ("shap", "reportlab"))
+    return importlib.util.find_spec("sklearn") is not None
 
 
 def _target(df: pd.DataFrame, target: str | None) -> str | None:

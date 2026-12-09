@@ -27,12 +27,77 @@ def pdf_available() -> bool:
     return True
 
 
+def _pdf_escape(text: str) -> str:
+    ascii_text = text.encode("latin-1", "replace").decode("latin-1")
+    return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _build_pdf_minimal(payload: dict[str, Any]) -> bytes:
+    """Pure-Python PDF 1.4 fallback used when reportlab is not installed."""
+    lines: list[str] = [str(payload.get("title", "SynthGuard-Ops report"))]
+    if payload.get("subtitle"):
+        lines.append(str(payload["subtitle"]))
+    if payload.get("verdict"):
+        lines.append(f"Verdict: {payload['verdict']}")
+    for k, v in payload.get("facts", []):
+        lines.append(f"{k}: {v}")
+    for block in payload.get("paragraphs", []):
+        if block.get("title"):
+            lines.append(str(block["title"]))
+        lines.append(str(block.get("text", "")))
+    for tbl in payload.get("tables", []):
+        if tbl.get("title"):
+            lines.append(str(tbl["title"]))
+        cols = [str(c) for c in tbl.get("columns", [])]
+        if cols:
+            lines.append(" | ".join(cols))
+            for r in tbl.get("rows", [])[:PDF_TABLE_ROWS]:
+                lines.append(" | ".join(str(v) for v in r))
+    lines.append(f"Generated {datetime.now(UTC).strftime('%Y-%m-%d %H:%M UTC')} by SynthGuard-Ops.")
+
+    stream_lines = ["BT", "/F1 10 Tf", "50 780 Td", "14 TL"]
+    for idx, line in enumerate(lines[:50]):
+        chunk = _pdf_escape(line[:95])
+        stream_lines.append(f"({chunk}) Tj" if idx == 0 else f"T* ({chunk}) Tj")
+    stream_lines.append("ET")
+    stream = "\n".join(stream_lines).encode("latin-1")
+
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+        b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+        f"5 0 obj << /Length {len(stream)} >> stream\n".encode("ascii")
+        + stream
+        + b"\nendstream endobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref = len(out)
+    out.extend(f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer << /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
+
+
 def build_pdf(payload: dict[str, Any]) -> bytes:
     """Render a generic report payload to PDF.
 
     payload = {title, subtitle?, verdict?, facts: [[k, v]], tables: [{title, columns, rows}],
     paragraphs: [{title?, text}]}. Everything is plain text; nothing is read from disk.
     """
+    if not pdf_available():
+        return _build_pdf_minimal(payload)
+
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import getSampleStyleSheet
