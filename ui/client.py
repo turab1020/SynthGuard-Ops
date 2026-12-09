@@ -229,19 +229,8 @@ class Api:
 
     def _post_csv(self, path: str, file_bytes: bytes, filename: str, data: dict) -> dict:
         """POST a CSV as multipart; 4xx errors become ValueError with the API's message."""
-        r = self.http.post(
-            f"{self.base}{path}",
-            files={"file": (filename, file_bytes, "text/csv")},
-            data=data,
-            timeout=LAB_TIMEOUT,
-        )
-        if 400 <= r.status_code < 500:
-            try:
-                raise ValueError(_validation_message(r.json()))
-            except requests.JSONDecodeError:
-                raise ValueError(f"HTTP {r.status_code}") from None
-        r.raise_for_status()
-        return r.json()
+        files = {"file": (filename, file_bytes, "text/csv")}
+        return self._post_lab(path, files, data).json()
 
     def lab_profile(
         self, file_bytes: bytes, filename: str = "dataset.csv", target: str | None = None
@@ -283,6 +272,34 @@ class Api:
         if balance:
             data["balance"] = balance
         return self._post_csv("/lab/generate", file_bytes, filename, data)
+
+    def _post_lab(self, path: str, files: dict, data: dict) -> requests.Response:
+        """POST multipart to a lab route; 4xx errors become ValueError with the API's message."""
+        r = self.http.post(f"{self.base}{path}", files=files, data=data, timeout=LAB_TIMEOUT)
+        if 400 <= r.status_code < 500:
+            try:
+                raise ValueError(_validation_message(r.json()))
+            except requests.JSONDecodeError:
+                raise ValueError(f"HTTP {r.status_code}") from None
+        r.raise_for_status()
+        return r
+
+    def lab_fidelity(
+        self, real_bytes: bytes, synthetic_bytes: bytes, target: str | None = None
+    ) -> dict:
+        """POST /lab/fidelity: per-column KS / TVD with binned histograms, correlation
+        difference, class distribution and worst columns (no rows)."""
+        files = {
+            "real": ("real.csv", real_bytes, "text/csv"),
+            "synthetic": ("synthetic.csv", synthetic_bytes, "text/csv"),
+        }
+        return self._post_lab("/lab/fidelity", files, {"target": target} if target else {}).json()
+
+    def lab_bundle(self, csv_content: str, report_html: str, provenance: dict) -> bytes:
+        """POST /lab/bundle: zip bytes with synthetic_data.csv, report.html, provenance.json."""
+        files = {"synthetic": ("synthetic_data.csv", csv_content.encode(), "text/csv")}
+        data = {"report_html": report_html, "provenance": json.dumps(provenance)}
+        return self._post_lab("/lab/bundle", files, data).content
 
     def lab_demo(self, name: str) -> dict:
         """GET /lab/demo/{name}: a seeded synthetic demo table as CSV text."""

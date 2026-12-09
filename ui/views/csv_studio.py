@@ -1,5 +1,5 @@
 """Tab 2 · CSV Studio, a guided stepper:
-1 Upload -> 2 Profile & Clean -> 3 Configure -> 4 Generate & Audit.
+1 Upload -> 2 Profile & Clean -> 3 Configure -> 4 Generate & Audit -> 5 Compare & Report.
 
 Session state: `studio_step` / `studio_reached` drive the stepper; `studio_original` keeps the
 uploaded file for Undo; `custom_csv_bytes` / `custom_csv_name` / `custom_real_df` hold the
@@ -22,12 +22,12 @@ from components.html import label
 from components.sample_data import build_sample_dataset
 from components.theme import ENGINE_LABELS, privacy_gate_limits
 
-from views import dataset_lab, generation
+from views import compare, dataset_lab, generation
 
 SS = st.session_state
 NO_TARGET = "(None — unsupervised fidelity & MIA only)"
 LAB_KEYS = ("lab_profile", "lab_profile_key", "lab_error", "lab_preview", "lab_applied")
-GEN_KEYS = ("gen_result", "gen_result_key", "gen_error", "gen_rec", "gen_rec_key")
+GEN_KEYS = ("gen_result", "gen_result_key", "gen_error", "gen_rec", "gen_rec_key", *compare.KEYS)
 TABLE_CFG = ("cfg_target", "cfg_lab_rows", "cfg_balance")  # depend on the loaded table
 
 
@@ -52,7 +52,7 @@ def _nav(step: int, can_continue: bool = True) -> None:
     if step > 1 and back_col.button("← Back", key=f"studio_back_{step}", width="stretch"):
         _goto(step - 1)
         st.rerun()
-    if step < 4 and next_col.button(
+    if step < len(lab_cards.STEPS) and next_col.button(
         f"Continue → {lab_cards.STEPS[step]}",
         key=f"studio_next_{step}",
         type="primary",
@@ -190,11 +190,11 @@ def _step_configure(base: str, caps: dict, engines_avail: list[str]) -> None:
 def _step_generate(base: str, caps: dict) -> None:
     if "custom_csv_bytes" not in SS:
         st.html('<div class="sg-card empty">LOAD A DATASET IN STEP 1 FIRST</div>')
-        _nav(4)
+        _nav(4, can_continue=False)
         return
     if generation.available(caps):
         generation.generate(base, caps)
-        _nav(4)
+        _nav(4, can_continue=generation.current_result() is not None)
         return
     engine_choice = SS.get("cfg_engine", "dp_copula")
     epsilon_val = float(SS.get("cfg_epsilon", 3.0))
@@ -236,7 +236,7 @@ def _step_generate(base: str, caps: dict) -> None:
         except requests.RequestException as exc:
             st.error(f"Synthesis request failed: {exc}")
     _results(caps)
-    _nav(4)
+    _nav(4, can_continue=False)
 
 
 def _results(caps: dict) -> None:
@@ -372,5 +372,8 @@ def render(base: str, caps: dict, engines_avail: list[str]) -> None:
         _nav(2, can_continue="studio_original" in SS and not SS.get("lab_error"))
     elif step == 3:
         _step_configure(base, caps, engines_avail)
-    else:
+    elif step == 4:
         _step_generate(base, caps)
+    else:
+        compare.render(base, caps)
+        _nav(5)
